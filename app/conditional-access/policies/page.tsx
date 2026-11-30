@@ -20,7 +20,8 @@ import { MultiSelect, Option } from '@/components/ui/multi-select';
 ;
 import { Pagination } from '@/components/ui/pagination';
 ;
-import { ExportButton, ExportData, ExportColumn } from '@/components/ExportButton';
+import { ExportButton, ExportData } from '@/components/ExportButton';
+import { caPolicyExportColumns, caPolicyDeviceFilter, caPolicyApplicationFilter, caFilterModeLabel } from '@/lib/caPolicyExport';
 ;
 import { GroupDetailsDialog } from '@/components/GroupDetailsDialog';
 ;
@@ -198,56 +199,6 @@ export default function ConditionalAccessPage() {
 
 
     const prepareExportData = (): ExportData => {
-        const exportColumns: ExportColumn[] = [
-            {
-                key: 'displayName',
-                label: 'Policy Name',
-                width: 30,
-                getValue: (row) => String(row.displayName || '')
-            },
-            {
-                key: 'state',
-                label: 'State',
-                width: 15,
-                getValue: (row) => String(row.state || '')
-            },
-            {
-                key: 'platforms',
-                label: 'Platforms',
-                width: 20,
-                getValue: (row) => {
-                    const policy = row as CAPolicy;
-                    return policy.conditions?.platforms?.includePlatforms?.join(', ') || 'All platforms';
-                }
-            },
-            {
-                key: 'grantControls',
-                label: 'Grant Controls',
-                width: 20,
-                getValue: (row) => {
-                    const policy = row as CAPolicy;
-                    return policy.grantControls?.builtInControls?.join(', ') || 'None';
-                }
-            },
-            {
-                key: 'userCount',
-                label: 'Target Users',
-                width: 15,
-                getValue: (row) => {
-                    const policy = row as CAPolicy;
-                    const includeUsers = policy.conditions?.users?.includeUsers?.length || 0;
-                    const includeGroups = policy.conditions?.users?.includeGroups?.length || 0;
-                    return `${includeUsers + includeGroups} targets`;
-                }
-            },
-            {
-                key: 'modifiedDateTime',
-                label: 'Last Modified',
-                width: 20,
-                getValue: (row) => new Date(String(row.modifiedDateTime)).toLocaleDateString()
-            }
-        ];
-
         const stats = [
             { label: 'Total Policies', value: filteredPolicies.length },
             { label: 'Enabled', value: filteredPolicies.filter(p => p.state === 'enabled').length },
@@ -257,7 +208,7 @@ export default function ConditionalAccessPage() {
 
         return {
             data: filteredPolicies,
-            columns: exportColumns,
+            columns: caPolicyExportColumns(),
             filename: 'conditional-access-policies',
             title: 'Conditional Access Policies',
             description: 'Overview of all Conditional Access policies and their configurations',
@@ -699,6 +650,45 @@ export default function ConditionalAccessPage() {
                                 )}
                             </button>
                         )}
+                    </div>
+                );
+            }
+        },
+        {
+            key: 'deviceAppFilters' as string,
+            label: 'Device/App Filters',
+            width: 260,
+            minWidth: 220,
+            sortable: false,
+            render: (value: unknown, row: Record<string, unknown>) => {
+                const policy = row as CAPolicy;
+                const filters = [
+                    { label: 'Device', filter: caPolicyDeviceFilter(policy) },
+                    { label: 'Application', filter: caPolicyApplicationFilter(policy) },
+                ].filter(entry => entry.filter !== null);
+
+                if (filters.length === 0) {
+                    return null;
+                }
+
+                return (
+                    <div className="space-y-1 w-full" style={{ maxWidth: '260px' }}>
+                        {filters.map(({ label, filter }) => {
+                            const modeLabel = filter ? caFilterModeLabel(filter.mode) : '';
+                            return (
+                                <div key={label} className="flex items-center gap-1 min-w-0">
+                                    <span className="text-xs font-medium text-gray-700 dark:text-gray-300 shrink-0">{label}</span>
+                                    {modeLabel && (
+                                        <Badge variant="outline" className="text-xs shrink-0">
+                                            {modeLabel}
+                                        </Badge>
+                                    )}
+                                    <span className="text-xs font-mono truncate min-w-0" title={filter?.rule}>
+                                        {filter?.rule}
+                                    </span>
+                                </div>
+                            );
+                        })}
                     </div>
                 );
             }
