@@ -5,8 +5,7 @@ import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useApiRequest } from '@/hooks/useApiRequest';
-import { BASELINE_LIBRARY_TEMPLATES_ENDPOINT, BASELINE_LIBRARY_COVERAGE_ENDPOINT } from '@/lib/constants';
-import { BaselineCoverageSummary, RELEVANCE_META } from '@/lib/baselineCoverage';
+import { BASELINE_LIBRARY_TEMPLATES_ENDPOINT } from '@/lib/constants';
 import { ShieldCheck, Loader2, ChevronRight, Clock } from 'lucide-react';
 
 // ─── Types (mirrors IntuneAssistant.Dto.Response.BaselineLibrary) ──────────────
@@ -58,7 +57,6 @@ function formatDate(value?: string | null) {
 export default function BaselineLibraryPage() {
     const { request } = useApiRequest();
     const [families, setFamilies] = useState<BaselineTemplateFamily[]>([]);
-    const [coverage, setCoverage] = useState<Record<string, BaselineCoverageSummary> | null>(null);
     const [loading, setLoading] = useState(true);
 
     const loadFamilies = useCallback(async () => {
@@ -66,11 +64,8 @@ export default function BaselineLibraryPage() {
         try {
             const response = await request<ApiEnvelope<BaselineTemplateFamily[]>>(BASELINE_LIBRARY_TEMPLATES_ENDPOINT);
             setFamilies(response?.data?.data ?? []);
-            // Sequential (useApiRequest aborts a previous in-flight call).
-            const cov = await request<ApiEnvelope<BaselineCoverageSummary[]>>(BASELINE_LIBRARY_COVERAGE_ENDPOINT);
-            const map: Record<string, BaselineCoverageSummary> = {};
-            for (const c of cov?.data?.data ?? []) map[c.familyId] = c;
-            setCoverage(map);
+            // No coverage column: coverage needs a stored tenant usage harvest, and a harvest here is
+            // session-only.
         } finally {
             setLoading(false);
         }
@@ -121,7 +116,6 @@ export default function BaselineLibraryPage() {
                                         <th className="pb-2 pr-4">Current Version</th>
                                         <th className="pb-2 pr-4">Lifecycle</th>
                                         <th className="pb-2 pr-4">Versions Tracked</th>
-                                        <th className="pb-2 pr-4">Your coverage</th>
                                         <th className="pb-2 pr-4">Last Seen</th>
                                         <th className="pb-2"></th>
                                     </tr>
@@ -152,29 +146,6 @@ export default function BaselineLibraryPage() {
                                             </td>
                                             <td className="py-3 pr-4">
                                                 <Badge variant="secondary" className="text-xs">{family.revisionCount}</Badge>
-                                            </td>
-                                            <td className="py-3 pr-4 min-w-[180px]">
-                                                {(() => {
-                                                    const c = coverage?.[family.id];
-                                                    if (!coverage) return <span className="text-xs text-muted-foreground">…</span>;
-                                                    if (!c || c.total === 0) return <span className="text-xs text-muted-foreground">no harvest</span>;
-                                                    const pct = (n: number) => `${Math.round((n / c.total) * 100)}%`;
-                                                    return (
-                                                        <div className="space-y-1">
-                                                            <div className="flex h-2 w-full overflow-hidden rounded bg-muted" title={`${c.matching} match · ${c.different} differ · ${c.missing} not configured`}>
-                                                                <span className="bg-green-500" style={{ width: pct(c.matching) }} />
-                                                                <span className="bg-amber-500" style={{ width: pct(c.different) }} />
-                                                                <span className="bg-slate-400" style={{ width: pct(c.notComparable) }} />
-                                                            </div>
-                                                            <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 flex-wrap">
-                                                                <span title={c.relevanceReason ?? RELEVANCE_META[c.relevance].hint} className={`rounded-full border px-1.5 py-px text-[10px] ${RELEVANCE_META[c.relevance].className}`}>{RELEVANCE_META[c.relevance].label}</span>
-                                                                {c.relevance === 'NotFollowed'
-                                                                    ? <span>{c.configured} of {c.total} overlap incidentally</span>
-                                                                    : <span>{c.matching} match · {c.different} differ · {c.missing} missing of {c.total}</span>}
-                                                            </div>
-                                                        </div>
-                                                    );
-                                                })()}
                                             </td>
                                             <td className="py-3 pr-4 text-muted-foreground flex items-center gap-1">
                                                 <Clock className="h-3 w-3" /> {formatDate(family.lastSeenAt)}

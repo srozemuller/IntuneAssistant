@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,21 +20,22 @@ import { useApiStream } from '@/hooks/useApiStream';
 import {
     SETTINGS_LIBRARY_SETTINGS_ENDPOINT,
     SETTINGS_LIBRARY_SETTINGS_STREAM_ENDPOINT,
-    SETTINGS_LIBRARY_TENANT_USAGE_SUMMARY_ENDPOINT,
+    SETTINGS_LIBRARY_TENANT_USAGE_SESSION_ENDPOINT,
     SETTINGS_LIBRARY_TENANT_USAGE_HARVEST_STREAM_ENDPOINT,
-    SETTINGS_LIBRARY_TENANT_IMPACT_ENDPOINT,
-    SETTINGS_LIBRARY_TENANT_USAGE_EXPORT_ENDPOINT,
     SETTINGS_LIBRARY_SETTING_DETAIL_ENDPOINT,
     SETTINGS_LIBRARY_SETTING_HISTORY_ENDPOINT,
     SETTINGS_LIBRARY_CATEGORIES_ENDPOINT,
     SETTINGS_LIBRARY_SNAPSHOTS_ENDPOINT,
 } from '@/lib/constants';
 import { graphHref, settingHref } from '@/lib/settingsLibraryGraph';
-import { TenantSettingImpact, TenantSettingUsageSummary, UsageHarvestComplete, UsageHarvestProgress } from '@/lib/settingsUsage';
+import {
+    TenantSettingImpact, TenantSettingUsageSummary, UsageHarvestComplete, UsageHarvestProgress,
+    SESSION_TENANT_KEY, UsageHarvestResult, loadSessionHarvest, saveSessionHarvest,
+} from '@/lib/settingsUsage';
 import {
     Search, ExternalLink, History, Layers, ShieldCheck,
     AlertTriangle, XCircle, Clock, ChevronRight, ChevronDown, Loader2,
-    Info, ListTree, LinkIcon, Monitor, User, FolderTree, CheckCircle2, Share2, Building2, ShieldAlert, Download,
+    Info, ListTree, LinkIcon, Monitor, User, FolderTree, CheckCircle2, Share2, Building2, ShieldAlert,
 } from 'lucide-react';
 
 // ─── Types (mirrors IntuneAssistant.Dto.Response.SettingsLibrary) ──────────────
@@ -437,13 +439,21 @@ export default function SettingsLibraryPage() {
     // The harvest is its own stream: useApiStream holds one AbortController per instance, so sharing
     // the settings stream's would cancel the harvest the moment a filter changed.
     const { stream: harvestStream, cancel: cancelHarvest } = useApiStream();
+    const router = useRouter();
 
     // ── tenant usage overlay ─────────────────────────────────────────────────
+    // The harvest is session-only: the API stores nothing, the stream hands the whole result back
+    // once, it lives in sessionStorage for this browser session (or in this page's memory until a
+    // reload when the browser refuses it), and the overlay is applied here.
+    const tenantKey = SESSION_TENANT_KEY;
+    const [sessionHarvest, setSessionHarvest] = useState<UsageHarvestResult | null>(null);
     const [usageSummary, setUsageSummary] = useState<TenantSettingUsageSummary | null | undefined>(undefined);
     const [impactCounts, setImpactCounts] = useState<TenantSettingImpact['countsByRule'] | null>(null);
     const [harvesting, setHarvesting] = useState(false);
     const [harvestProgress, setHarvestProgress] = useState<UsageHarvestProgress | null>(null);
     const [harvestResult, setHarvestResult] = useState<{ ok: boolean; message: string } | null>(null);
+    // The browser refused to store the harvest: kept until a reload.
+    const [harvestNotStored, setHarvestNotStored] = useState(false);
     // Bumped after a harvest so the tree counts and the current stream pick up the new overlay.
     const [usageVersion, setUsageVersion] = useState(0);
 
@@ -465,6 +475,11 @@ export default function SettingsLibraryPage() {
     const [platform, setPlatform] = useState<string | null>(null);
     const [deprecatedOnly, setDeprecatedOnly] = useState(false);
     const [usedInTenantOnly, setUsedInTenantOnly] = useState(false);
+    // The API keeps the counts of the last harvest in memory, so it can filter the tree, list and
+    // stream as it would for a stored harvest. False after an API restart (or on another instance):
+    // then the rows are filtered in the browser instead.
+    const [serverSession, setServerSession] = useState(false);
+    const serverFilter = serverSession;
     const hasScopingFilter = platform !== null || deprecatedOnly || usedInTenantOnly;
 
     const categoryNameById = useMemo(() => {
@@ -559,7 +574,7 @@ export default function SettingsLibraryPage() {
             const scope = new URLSearchParams();
             if (platform) scope.append('platforms', platform);
             if (deprecatedOnly) scope.append('lifecycleStatuses', 'Deprecated');
-            if (usedInTenantOnly) scope.append('usedInTenant', 'true');
+            if (usedInTenantOnly && serverFilter) scope.append('usedInTenant', 'true');
             const scopeQuery = scope.toString();
 
             // One after the other (never Promise.all on one hook), and a superseded run — a filter
@@ -575,57 +590,44 @@ export default function SettingsLibraryPage() {
             setUncategorizedCount(Number(uncategorizedResponse.data?.meta?.totalCount ?? 0));
         })();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [usageVersion, platform, deprecatedOnly, usedInTenantOnly]);
+    }, [usageVersion, platform, deprecatedOnly, usedInTenantOnly, serverFilter]);
 
     // The tenant usage summary drives the header line and the "in use" chip; reloads after a harvest.
     useEffect(() => {
         (async () => {
-            const response = await usageRequest<ApiEnvelope<TenantSettingUsageSummary | null>>(SETTINGS_LIBRARY_TENANT_USAGE_SUMMARY_ENDPOINT);
-            if (!response) return; // superseded
-            const summary = response.data?.data ?? null;
-            setUsageSummary(summary);
-            if (summary?.harvestedAt) {
-                const impact = await usageRequest<ApiEnvelope<TenantSettingImpact>>(SETTINGS_LIBRARY_TENANT_IMPACT_ENDPOINT);
-                if (!impact) return;
-                setImpactCounts(impact?.data?.data?.countsByRule ?? null);
-            } else {
-                setImpactCounts(null);
-            }
+            const session = loadSessionHarvest(tenantKey);
+            setSessionHarvest(session);
+            setUsageSummary(session?.summary ?? null);
+            setImpactCounts(session?.impact.countsByRule ?? null);
+            if (!session) { setServerSession(false); return; }
+            const held = await usageRequest<ApiEnvelope<{ active: boolean; harvestedAt: string | null }>>(SETTINGS_LIBRARY_TENANT_USAGE_SESSION_ENDPOINT);
+            if (!held) return; // superseded
+            const serverAt = held.data?.data?.harvestedAt;
+            const browserAt = session.summary.harvestedAt;
+            setServerSession(Boolean(held.data?.data?.active && serverAt && browserAt && new Date(serverAt).getTime() === new Date(browserAt).getTime()));
         })();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [usageVersion]);
-
-    // Bill of materials download: the API answers with the file body; apiRequest hands non-JSON back as text.
-    const [exporting, setExporting] = useState<'csv' | 'markdown' | null>(null);
-    const runExport = useCallback(async (format: 'csv' | 'markdown') => {
-        setExporting(format);
-        try {
-            const response = await request<string>(`${SETTINGS_LIBRARY_TENANT_USAGE_EXPORT_ENDPOINT}?format=${format}`);
-            const body = response?.data;
-            if (typeof body !== 'string' || body.length === 0) return;
-            const blob = new Blob([body], { type: format === 'csv' ? 'text/csv;charset=utf-8' : 'text/markdown;charset=utf-8' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `settings-bill-of-materials.${format === 'csv' ? 'csv' : 'md'}`;
-            a.click();
-            URL.revokeObjectURL(url);
-        } finally {
-            setExporting(null);
-        }
-    }, [request]);
+    }, [usageVersion, tenantKey]);
 
     const returnToImpactRef = useRef(false);
     const runHarvest = useCallback(async () => {
         setHarvesting(true);
         setHarvestProgress(null);
         setHarvestResult(null);
+        setHarvestNotStored(false);
         try {
             const outcome = await harvestStream(SETTINGS_LIBRARY_TENANT_USAGE_HARVEST_STREAM_ENDPOINT, (message) => {
                 switch (message.event) {
                     case 'progress':
                         setHarvestProgress(JSON.parse(message.data) as UsageHarvestProgress);
                         break;
+                    case 'result': {
+                        // The whole result: nothing was stored on the server.
+                        const result = JSON.parse(message.data) as UsageHarvestResult;
+                        setHarvestNotStored(!saveSessionHarvest(tenantKey, result));
+                        setSessionHarvest(result);
+                        break;
+                    }
                     case 'complete': {
                         const done = JSON.parse(message.data) as UsageHarvestComplete;
                         const failed = done.failedPolicyCount > 0 ? ` ${done.failedPolicyCount} policies could not be read and are missing from this harvest.` : '';
@@ -634,8 +636,12 @@ export default function SettingsLibraryPage() {
                             message: `Harvested ${done.policyCount.toLocaleString()} policies: ${done.settingCount.toLocaleString()} distinct settings in use (${done.usageCount.toLocaleString()} occurrences).${failed}`,
                         });
                         setUsageVersion(v => v + 1);
-                        // Started from the impact page's "Harvest again": take the reader back to it.
-                        if (returnToImpactRef.current) { returnToImpactRef.current = false; window.location.assign('/settings-library/impact'); }
+                        // Started from the impact page's "Harvest again": take the reader back to it,
+                        // client-side, so a harvest kept only in this page's memory survives the way back.
+                        if (returnToImpactRef.current) {
+                            returnToImpactRef.current = false;
+                            router.push('/settings-library/impact');
+                        }
                         break;
                     }
                     case 'skipped':
@@ -659,7 +665,7 @@ export default function SettingsLibraryPage() {
             setHarvesting(false);
             setHarvestProgress(null);
         }
-    }, [harvestStream]);
+    }, [harvestStream, tenantKey, router]);
 
     useEffect(() => () => cancelHarvest(), [cancelHarvest]);
 
@@ -707,7 +713,7 @@ export default function SettingsLibraryPage() {
         if (searchMode) params.set('search', searchTerm);
         if (platform) params.append('platforms', platform);
         if (deprecatedOnly) params.append('lifecycleStatuses', 'Deprecated');
-        if (usedInTenantOnly) params.set('usedInTenant', 'true');
+        if (usedInTenantOnly && serverFilter) params.set('usedInTenant', 'true');
         if (!searchMode) {
             if (selectedCategoryId === UNCATEGORIZED) {
                 params.set('uncategorized', 'true');
@@ -760,7 +766,7 @@ export default function SettingsLibraryPage() {
         } finally {
             if (isCurrent()) setStreaming(false);
         }
-    }, [stream, searchMode, searchTerm, platform, deprecatedOnly, usedInTenantOnly, selectedCategoryId, selectedNode]);
+    }, [stream, searchMode, searchTerm, platform, deprecatedOnly, usedInTenantOnly, serverFilter, selectedCategoryId, selectedNode]);
 
     // Any filter or selection change (or a fresh harvest) restarts the stream from scratch —
     // never appends onto a stale set.
@@ -1147,7 +1153,15 @@ export default function SettingsLibraryPage() {
         );
     }, [expandedIds, detailById, detailLoading, categoryNameById]);
 
-    const tableRows = rows as unknown as Record<string, unknown>[];
+    // Session overlay: the server never stored the harvest, so the badge count and the "in use"
+    // filter come from the session result instead of the row payload.
+    const sessionCounts = sessionHarvest?.policyCountsByDefinition ?? null;
+    const overlaidRows = useMemo(() => {
+        if (!sessionCounts) return rows;
+        const withCounts = rows.map(r => ({ ...r, tenantPolicyCount: sessionCounts[r.graphDefinitionId] ?? 0 }));
+        return usedInTenantOnly ? withCounts.filter(r => (r.tenantPolicyCount ?? 0) > 0) : withCounts;
+    }, [rows, sessionCounts, usedInTenantOnly]);
+    const tableRows = overlaidRows as unknown as Record<string, unknown>[];
     const panelTitle = searchMode
         ? `Results for “${searchTerm}”`
         : selectedCategoryId === UNCATEGORIZED
@@ -1176,21 +1190,14 @@ export default function SettingsLibraryPage() {
                         {usageSummary === undefined
                             ? 'Checking your tenant…'
                             : usageSummary?.harvestedAt
-                                ? `Your tenant: ${usageSummary.settingCount.toLocaleString()} settings in use across ${usageSummary.policyCount.toLocaleString()} policies · harvested ${formatDate(usageSummary.harvestedAt)}`
+                                ? `Your tenant: ${usageSummary.settingCount.toLocaleString()} settings in use across ${usageSummary.policyCount.toLocaleString()} policies · harvested ${formatDate(usageSummary.harvestedAt)} · this session only`
                                 : 'Tenant usage not harvested yet — harvest to see which settings your policies use.'}
+                    </p>
+                    <p className="text-muted-foreground mt-0.5 text-xs">
+                        A harvest is shown for this browser session and not stored — no alerts, no history, and the category counts don&apos;t follow the &quot;in use&quot; filter.
                     </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                    {usageSummary?.harvestedAt && (
-                        <>
-                            <Button onClick={() => runExport('csv')} disabled={exporting !== null} variant="outline" className="gap-1.5" title="Every configured setting with value, policy, assignment, lifecycle, replacement and baseline recommendation">
-                                {exporting === 'csv' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Export CSV
-                            </Button>
-                            <Button onClick={() => runExport('markdown')} disabled={exporting !== null} variant="outline" className="gap-1.5">
-                                {exporting === 'markdown' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Markdown
-                            </Button>
-                        </>
-                    )}
                     <Button onClick={runHarvest} disabled={harvesting} variant="outline" className="gap-1.5">
                         {harvesting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Building2 className="h-4 w-4" />}
                         {harvesting ? 'Harvesting…' : 'Harvest tenant usage'}
@@ -1238,6 +1245,15 @@ export default function SettingsLibraryPage() {
                 }`}>
                     {harvestResult.ok ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <XCircle className="h-4 w-4 shrink-0" />}
                     {harvestResult.message}
+                </div>
+            )}
+
+            {harvestResult?.ok && harvestNotStored && (
+                <div className="flex items-start gap-2 text-sm rounded-md border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300 p-3">
+                    <Info className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>
+                        Kept until you reload this page. Your browser would not store this harvest (it may be too large, or site storage is blocked). Tenant Impact, Explore by Task and the setting pages use it while this tab stays open; after a reload or in a new tab, harvest again.
+                    </span>
                 </div>
             )}
 

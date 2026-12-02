@@ -6,6 +6,8 @@ Microsoft publishes security baselines with a recommended value for each setting
 
 ## How to use it
 
+> Baseline coverage compares against a stored tenant usage harvest. Here a harvest lasts for your browser session only and is not stored, so **Baseline Templates** shows no coverage bar and a baseline's page says there is nothing to compare against. What your session harvest found is on [Tenant impact](tenant-impact.md).
+
 1. Harvest your tenant usage on **Settings Library → Browse Catalog**.
 2. Open **Settings Library → Baseline Templates**. Each baseline shows a coverage bar: green matches, amber differs, and the missing count.
 3. Open a baseline. **Your tenant against this baseline** lists every setting with what Microsoft recommends and what you configure (per policy), with filters for *Differs*, *Not configured*, *Matches*. Expand a setting to see its nested settings and every policy that sets it.

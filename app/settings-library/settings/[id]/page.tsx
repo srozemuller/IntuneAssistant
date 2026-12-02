@@ -12,14 +12,13 @@ import {
     SETTINGS_LIBRARY_SETTING_BY_DEFINITION_ENDPOINT,
     SETTINGS_LIBRARY_SETTING_HISTORY_ENDPOINT,
     SETTINGS_LIBRARY_SETTING_CONTEXT_ENDPOINT,
-    SETTINGS_LIBRARY_SETTING_TENANT_USAGE_ENDPOINT,
 } from '@/lib/constants';
 import { isGuid, settingHref } from '@/lib/settingsLibraryGraph';
-import { SettingContext } from '@/lib/settingsExplorer';
+import { SettingContext, overlayContextCounts } from '@/lib/settingsExplorer';
 import { SettingContextPanel } from '@/components/settings-library/SettingContextPanel';
 import { SettingFocusMap, hasDependencies } from '@/components/settings-library/SettingFocusMap';
 import {
-    TenantSettingUsageDetail, PolicyAssignmentSummary, SettingRelation, intunePolicyUrl, policyTypeLabel,
+    SESSION_TENANT_KEY, TenantSettingUsageDetail, PolicyAssignmentSummary, SettingRelation, intunePolicyUrl, loadSessionHarvest, policyTypeLabel,
 } from '@/lib/settingsUsage';
 import {
     ArrowLeft, ShieldCheck, AlertTriangle, XCircle, Clock, ChevronRight, Sparkles, Pencil,
@@ -207,11 +206,17 @@ export default function SettingTimelinePage() {
             // read model the explorer's side sheet uses.
             const contextResponse = await request<ApiEnvelope<SettingContext>>(SETTINGS_LIBRARY_SETTING_CONTEXT_ENDPOINT(resolved.id));
             if (isStale()) return;
-            setContext(contextResponse?.data?.data ?? null);
+            // The harvest is session-only: the browse page kept the whole result for this browser session.
+            const session = loadSessionHarvest(SESSION_TENANT_KEY);
+            let resolvedContext = contextResponse?.data?.data ?? null;
+            if (resolvedContext && !resolvedContext.hasTenantUsage && session) {
+                resolvedContext = overlayContextCounts(resolvedContext, session.policyCountsByDefinition);
+            }
+            setContext(resolvedContext);
 
-            const usageResponse = await request<ApiEnvelope<TenantSettingUsageDetail>>(SETTINGS_LIBRARY_SETTING_TENANT_USAGE_ENDPOINT(resolved.id));
-            if (isStale()) return;
-            setUsage(usageResponse?.data?.data ?? null);
+            setUsage(session
+                ? { definitionId: resolved.graphDefinitionId, harvestedAt: session.summary.harvestedAt, policies: session.usageByDefinition[resolved.graphDefinitionId] ?? [] }
+                : null);
         } finally {
             if (!isStale()) setLoading(false);
         }
