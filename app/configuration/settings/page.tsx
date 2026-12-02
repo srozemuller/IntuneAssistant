@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { useMsal } from '@azure/msal-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,10 +10,20 @@ import {
     RefreshCw, ChevronDown, ChevronRight, ChevronUp, X, AlertTriangle,
     Copy, Database, XCircle, Filter, Users, Archive, ArrowRightLeft, Check, Download
 } from 'lucide-react';
+import { List, Layers, Shield, Columns3 } from 'lucide-react';
 import {
     POLICY_SETTINGS_ANALYSIS_ENDPOINT,
-    GROUPS_ENDPOINT,
 } from '@/lib/constants';
+import { POLICY_SETTINGS_VIEW_MODE_KEY } from '@/lib/constants';
+import { filterRowsBySearchTerm } from '@/lib/tableSearch';
+import { groupSettingsByPolicy, isPolicyGroupRow, policyKeyOf, readStoredSettingsViewMode, type SettingsViewMode } from '@/lib/policySettingsView';
+import {
+    childSelfMatchesSearch, describeGroupSearchMatch, describeSearchMatch, findMatchingChildren, formatGroupSearchMatch, formatSearchMatch,
+    SETTINGS_SEARCH_EXCLUDE_KEYS,
+} from '@/lib/policySettingsSearchMatch';
+import { firewallRuleNodes, isFirewallSetting, type PolicyFirewallRule } from '@/lib/policySettingsFirewall';
+import { useGroupDisplayNames } from '@/hooks/useGroupDisplayNames';
+import { PolicySettingsCompare, type PolicySettingsComparePolicy } from '@/components/policy-settings/PolicySettingsCompare';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ExportButton, ExportData, ExportColumn } from '@/components/ExportButton';
 import { useApiRequest } from '@/hooks/useApiRequest';
@@ -72,6 +82,11 @@ interface AnalysisRow {
     isAssigned: boolean;
     assignments: PolicyAssignment[] | null;
     settingName: string;
+    // The readable name of a root group collection (#1270); missing on every other row and on an older API.
+    settingDisplayName?: string | null;
+    settingValueId?: string | null;
+    // The rules of a firewall rules setting (#1270).
+    firewallRules?: PolicyFirewallRule[] | null;
     settingValue: string;
     settingId?: string | null;
     omaUri?: string | null;
@@ -101,6 +116,11 @@ interface AnalysisApiResponse {
 
 interface FlatSetting extends Record<string, unknown> {
     _id: string;
+    /** The policy key (source:policyId): DataTable selects by `id`, so ticking any row selects its policy (#1270). */
+    id: string;
+    settingDisplayName: string;
+    settingValueId?: string;
+    firewallRuleCount: number;
     policyId: string;
     policyName: string;
     policyType: string;
@@ -145,32 +165,17 @@ function countChildSettings(list: ChildSettingInfo[]): number {
     return list.reduce((sum, c) => sum + 1 + (c.children ? countChildSettings(c.children) : 0), 0);
 }
 
-function childSettingSelfMatches(c: ChildSettingInfo, searchLower: string): boolean {
-    return c.name.toLowerCase().includes(searchLower) || c.value.toLowerCase().includes(searchLower);
-}
-
-// Finds every node (at any depth) that itself matches, or has a descendant that matches
-function findMatchingChildSettings(list: ChildSettingInfo[], searchLower: string): ChildSettingInfo[] {
-    const matches: ChildSettingInfo[] = [];
-    for (const c of list) {
-        const descendantMatches = c.children ? findMatchingChildSettings(c.children, searchLower) : [];
-        if (childSettingSelfMatches(c, searchLower) || descendantMatches.length > 0) {
-            matches.push(c);
-        }
-    }
-    return matches;
-}
-
-function renderChildSettingNodes(list: ChildSettingInfo[], searchLower: string): React.ReactNode {
+// Child matching is per search word, as the table's own search (lib/policySettingsSearchMatch.ts, #1270).
+function renderChildSettingNodes(list: ChildSettingInfo[], searchTerm: string): React.ReactNode {
     return list.map((c, i) => {
-        const isMatch = !!(searchLower && childSettingSelfMatches(c, searchLower));
+        const isMatch = childSelfMatchesSearch(c, searchTerm);
         return (
             <div key={i} className={`text-xs rounded px-1 ${isMatch ? 'bg-amber-50 dark:bg-amber-900/20' : ''}`}>
                 <div className={`font-medium ${isMatch ? 'text-amber-700 dark:text-amber-300' : 'text-gray-700 dark:text-gray-300'}`}>{c.name}</div>
                 <div className="text-gray-500 truncate" title={c.value}>{c.value.length > 30 ? `${c.value.slice(0, 30)}…` : c.value}</div>
                 {c.children && c.children.length > 0 && (
                     <div className="ml-4 space-y-1 border-l-2 border-gray-200 pl-2 mt-1">
-                        {renderChildSettingNodes(c.children, searchLower)}
+                        {renderChildSettingNodes(c.children, searchTerm)}
                     </div>
                 )}
             </div>
@@ -183,7 +188,13 @@ function renderChildSettingNodes(list: ChildSettingInfo[], searchLower: string):
 // row shape into what the table/dialogs render.
 function toFlatSetting(row: AnalysisRow): FlatSetting {
     const childInfo = mapChildSettingInfo(row.childSettingInfo);
+    // A firewall rules setting shows one child per rule, each with its own child settings (#1270).
+    const firewallNodes = firewallRuleNodes(row.firewallRules);
     return {
+        id: policyKeyOf(row),
+        settingDisplayName: row.settingDisplayName ?? row.settingName,
+        settingValueId: row.settingValueId ?? undefined,
+        firewallRuleCount: row.firewallRules?.length ?? 0,
         _id: `${row.source}-${row.policyId}-${row.settingId ?? row.omaUri ?? row.settingName}`,
         policyId: row.policyId,
         policyName: row.policyName,
@@ -196,7 +207,7 @@ function toFlatSetting(row: AnalysisRow): FlatSetting {
         settingId: row.settingId ?? undefined,
         omaUri: row.omaUri ?? undefined,
         source: row.source,
-        childSettingInfo: childInfo?.length ? childInfo : null,
+        childSettingInfo: firewallNodes ?? (childInfo?.length ? childInfo : null),
         catalogMigrationInfo: row.catalogMigrationInfo ?? null,
         status: row.status,
         conflictPeers: row.conflictPeers,
@@ -311,14 +322,14 @@ function MigrationInfoDialog({ info, onClose }: { info: MigrationDialogInfo | nu
     const { info: migration } = info;
 
     const copyText = (text: string, field: 'name' | 'json') => {
-        navigator.clipboard.writeText(text).then(() => {
+        void navigator.clipboard.writeText(text).then(() => {
             setCopiedField(field);
             setTimeout(() => setCopiedField(null), 2000);
         });
     };
 
     const downloadMigrationJson = () => {
-        const safeName = migration.catalogDisplayName.replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'migrated-policy';
+        const safeName = migration.catalogDisplayName.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'migrated-policy';
         const blob = new Blob([migration.migrationPolicyJson], { type: 'application/json;charset=utf-8;' });
         const link = document.createElement('a');
         const url = URL.createObjectURL(blob);
@@ -415,10 +426,6 @@ function AssignmentsDialog({ info, onClose, onGroupClick }: {
     onClose: () => void;
     onGroupClick: (groupId: string) => void;
 }) {
-    const { request } = useApiRequest();
-    const [groupNames, setGroupNames] = useState<Record<string, GroupInfo>>({});
-    const fetchedRef = useRef<Set<string>>(new Set());
-
     const groupAssignments = useMemo(
         () => (info?.assignments ?? []).filter(a => a.target?.groupId),
         [info]
@@ -428,31 +435,9 @@ function AssignmentsDialog({ info, onClose, onGroupClick }: {
         [info]
     );
 
-    // Fetch display names for all group IDs when dialog opens
-    useEffect(() => {
-        if (!info) {
-            fetchedRef.current.clear();
-            setGroupNames({});
-            return;
-        }
-        const ids = groupAssignments.map(a => a.target!.groupId!).filter(id => !fetchedRef.current.has(id));
-        if (!ids.length) return;
-
-        ids.forEach(id => {
-            fetchedRef.current.add(id);
-            setGroupNames(prev => ({ ...prev, [id]: { displayName: id, loading: true } }));
-
-            request<{ data: { id: string; displayName: string } }>(`${GROUPS_ENDPOINT}?groupId=${id}`, {
-                method: 'GET',
-                headers: { 'Content-Type': 'application/json' },
-            }).then(resp => {
-                const displayName = resp?.data?.data?.displayName ?? id;
-                setGroupNames(prev => ({ ...prev, [id]: { displayName, loading: false } }));
-            }).catch(() => {
-                setGroupNames(prev => ({ ...prev, [id]: { displayName: id, loading: false, error: 'Failed to load' } }));
-            });
-        });
-    }, [info, groupAssignments, request]);
+    // Display names of the assigned groups while the dialog is open; the hook resets when it closes (#1270).
+    const groupIds = useMemo(() => groupAssignments.map(a => a.target!.groupId!), [groupAssignments]);
+    const groupNames: Record<string, GroupInfo> = useGroupDisplayNames(groupIds);
 
     if (!info) return null;
 
@@ -564,6 +549,35 @@ export default function PolicySettingsPage() {
     const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
     const [isGroupDialogOpen, setIsGroupDialogOpen] = useState(false);
 
+    // #1270: Flat / By policy view (remembered per browser), the unfolded policies, the policies ticked for the inline
+    // compare, whether that compare is open, and the Firewall preset.
+    const [viewMode, setViewMode] = useState<SettingsViewMode>('flat');
+    const [expandedPolicies, setExpandedPolicies] = useState<Set<string>>(() => new Set());
+    const [selectedPolicyKeys, setSelectedPolicyKeys] = useState<string[]>([]);
+    const [compareOpen, setCompareOpen] = useState(false);
+    const [firewallOnly, setFirewallOnly] = useState(false);
+    const [currentPage, setCurrentPage] = useState(1);
+
+    useEffect(() => {
+        let storage: Storage | null = null;
+        try { storage = window.localStorage; } catch { storage = null; }
+        setViewMode(readStoredSettingsViewMode(storage));
+    }, []);
+
+    const changeViewMode = useCallback((mode: SettingsViewMode) => {
+        setViewMode(mode);
+        setCurrentPage(1);
+        try { window.localStorage.setItem(POLICY_SETTINGS_VIEW_MODE_KEY, mode); } catch { /* storage not available */ }
+    }, []);
+
+    const togglePolicy = useCallback((key: string) => {
+        setExpandedPolicies(prev => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key); else next.add(key);
+            return next;
+        });
+    }, []);
+
     const toggleRowExpansion = useCallback((id: string) => {
         setExpandedRows(prev => {
             const next = new Set(prev);
@@ -578,6 +592,10 @@ export default function PolicySettingsPage() {
         setError(null);
         setIsCancelled(false);
         setSettings([]);
+        setSelectedPolicyKeys([]);
+        setCompareOpen(false);
+        setExpandedPolicies(new Set());
+        setCurrentPage(1);
         try {
             const url = `${POLICY_SETTINGS_ANALYSIS_ENDPOINT}?sources=${Array.from(selectedSources).join(',')}`;
             const response = await request<AnalysisApiResponse>(url, {
@@ -607,7 +625,7 @@ export default function PolicySettingsPage() {
     const platformOptions = useMemo<Option[]>(() => {
         const platforms = new Set<string>();
         settings.forEach(s => { if (s.platform) platforms.add(s.platform); });
-        return Array.from(platforms).sort().map(p => ({ label: p, value: p }));
+        return Array.from(platforms).sort((a, b) => a.localeCompare(b)).map(p => ({ label: p, value: p }));
     }, [settings]);
 
     const statusOptions = useMemo<Option[]>(() => [
@@ -628,9 +646,10 @@ export default function PolicySettingsPage() {
         setPlatformFilter([]);
         setStatusFilter([]);
         setAssignedFilter([]);
+        setFirewallOnly(false);
     }, []);
 
-    const activeFilterCount = sourceFilter.length + platformFilter.length + statusFilter.length + assignedFilter.length;
+    const activeFilterCount = sourceFilter.length + platformFilter.length + statusFilter.length + assignedFilter.length + (firewallOnly ? 1 : 0);
 
     // ── Filtered data (memoised) ───────────────────────────────────────────────
 
@@ -648,8 +667,9 @@ export default function PolicySettingsPage() {
             });
         }
         if (assignedFilter.length) data = data.filter(s => assignedFilter.includes(String(s.isAssigned)));
+        if (firewallOnly) data = data.filter(isFirewallSetting);
         return data;
-    }, [settings, sourceFilter, platformFilter, statusFilter, assignedFilter]);
+    }, [settings, sourceFilter, platformFilter, statusFilter, assignedFilter, firewallOnly]);
 
     // ── Stats (memoised) ──────────────────────────────────────────────────────
 
@@ -663,12 +683,50 @@ export default function PolicySettingsPage() {
         conflicts: settings.filter(s => s.status === 'conflict').length,
         deprecated: settings.filter(s => s.settingName.startsWith('[Deprecated]')).length,
         migratable: settings.filter(s => !!s.catalogMigrationInfo).length,
+        firewall: settings.filter(isFirewallSetting).length,
     }), [settings]);
+
+    // ── #1270: By policy rows, search, selection and the inline compare ──────────
+
+    const policyRows = useMemo(() => groupSettingsByPolicy(filteredSettings), [filteredSettings]);
+
+    // A policy row matches the search when one of its settings would match in the flat view.
+    const policySearchFilter = useCallback((rows: Record<string, unknown>[], term: string) =>
+        rows.filter(row => filterRowsBySearchTerm((row.settings as FlatSetting[]) ?? [], term, SETTINGS_SEARCH_EXCLUDE_KEYS).length > 0), []);
+
+    const comparePolicies = useMemo<PolicySettingsComparePolicy[]>(() => selectedPolicyKeys.flatMap(key => {
+        const first = settings.find(s => s.id === key);
+        return first ? [{
+            key,
+            policyId: first.policyId,
+            policyName: first.policyName,
+            source: first.source,
+            platform: first.platform,
+            isAssigned: first.isAssigned,
+            assignments: first.assignments,
+        }] : [];
+    }), [selectedPolicyKeys, settings]);
+
+    const compareRows = useMemo(() => {
+        const keys = new Set(selectedPolicyKeys);
+        return settings.filter(s => keys.has(s.id)).map(s => ({
+            policyKey: s.id,
+            source: s.source,
+            settingName: s.settingName,
+            settingDisplayName: s.settingDisplayName,
+            settingId: s.settingId ?? null,
+            omaUri: s.omaUri ?? null,
+            settingValue: s.settingValue,
+            settingValueId: s.settingValueId ?? null,
+            childSettingInfo: s.childSettingInfo,
+            firewallRuleCount: s.firewallRuleCount,
+        }));
+    }, [selectedPolicyKeys, settings]);
 
     const exportData = useMemo((): ExportData => {
         const exportColumns: ExportColumn[] = [
             { key: 'policyName', label: 'Policy Name', width: 30, getValue: row => String(row.policyName ?? '') },
-            { key: 'settingName', label: 'Setting Name', width: 30, getValue: row => String(row.settingName ?? '') },
+            { key: 'settingName', label: 'Setting Name', width: 30, getValue: row => String(row.settingDisplayName || row.settingName || '') },
             { key: 'settingValue', label: 'Setting Value', width: 25, getValue: row => String(row.settingValue ?? '') },
             { key: 'omaUri', label: 'OMA-URI', width: 30, getValue: row => String(row.omaUri ?? '') },
             { key: 'source', label: 'Source', width: 15, getValue: row => String(row.source ?? '') },
@@ -721,16 +779,59 @@ export default function PolicySettingsPage() {
                 const status = row.status as string;
                 const peers = row.conflictPeers as PeersDialogInfo['peers'];
                 const settingName = String(row.settingName ?? '');
+                const readableName = String(row.settingDisplayName || settingName);
                 const settingValue = String(row.settingValue ?? '');
                 const policyName = String(value ?? 'N/A');
                 const isDeprecated = settingName.startsWith('[Deprecated]');
+                // #1270: a policy row of the "By policy" view, and a setting row unfolded under it.
+                const isGroup = isPolicyGroupRow(row);
+                const isChild = row.__child === true;
+                if (isGroup) {
+                    const key = String(row.__key ?? '');
+                    const isOpen = expandedPolicies.has(key);
+                    const settingCount = Number(row.settingCount ?? 0);
+                    const conflictCount = Number(row.conflictCount ?? 0);
+                    const duplicateCount = Number(row.duplicateCount ?? 0);
+                    const reason = formatGroupSearchMatch(describeGroupSearchMatch(row, activeSearch));
+                    return (
+                        <div className="space-y-1">
+                            <div className="flex items-center gap-1">
+                                <button
+                                    type="button"
+                                    onClick={e => { e.stopPropagation(); togglePolicy(key); }}
+                                    aria-expanded={isOpen}
+                                    aria-label={isOpen ? `Fold ${policyName}` : `Unfold ${policyName}`}
+                                    className="text-muted-foreground hover:text-foreground"
+                                >
+                                    {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                                </button>
+                                <span className="font-medium text-foreground truncate">{policyName}</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1 pl-5">
+                                <Badge variant="outline" className={`text-xs ${sourceBadgeClass[src] ?? ''}`}>
+                                    {sourceLabel[src] ?? src}
+                                </Badge>
+                                <span className="text-xs text-muted-foreground" data-testid="policy-setting-count">
+                                    {settingCount} setting{settingCount === 1 ? '' : 's'}
+                                    {conflictCount > 0 && ` · ${conflictCount} conflict${conflictCount === 1 ? '' : 's'}`}
+                                    {duplicateCount > 0 && ` · ${duplicateCount} duplicate${duplicateCount === 1 ? '' : 's'}`}
+                                </span>
+                            </div>
+                            {reason && (
+                                <div className="pl-5 text-xs text-amber-700 dark:text-amber-300" data-testid="search-match-reason">{reason}</div>
+                            )}
+                        </div>
+                    );
+                }
                 return (
-                    <div className="space-y-1">
-                        <div className="font-medium text-foreground truncate">{policyName}</div>
+                    <div className={`space-y-1 ${isChild ? 'pl-6' : ''}`}>
+                        <div className={`truncate ${isChild ? 'text-muted-foreground' : 'font-medium text-foreground'}`}>{policyName}</div>
                         <div className="flex flex-wrap gap-1">
+                            {!isChild && (
                             <Badge variant="outline" className={`text-xs ${sourceBadgeClass[src] ?? ''}`}>
                                 {sourceLabel[src] ?? src}
                             </Badge>
+                            )}
                             {isDeprecated && (
                                 <button onClick={() => setStatusFilter(prev =>
                                     prev.includes('deprecated') ? prev : [...prev, 'deprecated']
@@ -741,14 +842,14 @@ export default function PolicySettingsPage() {
                                 </button>
                             )}
                             {status === 'duplicate' && (
-                                <button onClick={() => setPeersDialogInfo({ settingName, settingValue, policyName, status: 'duplicate', peers })}>
+                                <button onClick={() => setPeersDialogInfo({ settingName: readableName, settingValue, policyName, status: 'duplicate', peers })}>
                                     <Badge variant="outline" className="text-xs bg-yellow-50 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300 hover:bg-yellow-100 cursor-pointer flex items-center gap-1">
                                         <Copy className="h-3 w-3" /> Duplicate
                                     </Badge>
                                 </button>
                             )}
                             {status === 'conflict' && (
-                                <button onClick={() => setPeersDialogInfo({ settingName, settingValue, policyName, status: 'conflict', peers })}>
+                                <button onClick={() => setPeersDialogInfo({ settingName: readableName, settingValue, policyName, status: 'conflict', peers })}>
                                     <Badge variant="outline" className="text-xs bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300 hover:bg-red-100 cursor-pointer flex items-center gap-1">
                                         <AlertTriangle className="h-3 w-3" /> Conflict
                                     </Badge>
@@ -765,14 +866,24 @@ export default function PolicySettingsPage() {
             width: 240,
             minWidth: 160,
             render: (value: unknown, row: Record<string, unknown>) => {
+                if (isPolicyGroupRow(row)) return null;
                 const omaUri = row.omaUri as string | undefined;
                 const settingId = row.settingId as string | undefined;
                 const migrationInfo = row.catalogMigrationInfo as OmaCatalogMigrationInfo | null | undefined;
                 const name = String(value ?? '');
                 const showId = settingId && name === settingId;
+                // #1270: the readable name of a root group collection, and why the row matches the search.
+                const readableName = String(row.settingDisplayName || name);
+                const reason = formatSearchMatch(describeSearchMatch(row, activeSearch));
                 return (
                     <div className="space-y-1">
-                        <div className="font-medium text-foreground">{name}</div>
+                        <div className="font-medium text-foreground">{readableName}</div>
+                        {readableName !== name && name && (
+                            <div className="text-xs text-muted-foreground">was &quot;{name}&quot;</div>
+                        )}
+                        {reason && (
+                            <div className="text-xs text-amber-700 dark:text-amber-300" data-testid="search-match-reason">{reason}</div>
+                        )}
                         {omaUri && <div className="text-xs text-muted-foreground truncate" title={omaUri}>{omaUri}</div>}
                         {showId && <div className="text-xs text-muted-foreground truncate" title={settingId}>{settingId}</div>}
                         {migrationInfo && (
@@ -792,6 +903,7 @@ export default function PolicySettingsPage() {
             width: 180,
             minWidth: 120,
             render: (value: unknown, row: Record<string, unknown>) => {
+                if (isPolicyGroupRow(row)) return null;
                 const str = String(value ?? '');
                 const status = row.status as string;
                 const source = row.source as string;
@@ -864,15 +976,16 @@ export default function PolicySettingsPage() {
             width: 160,
             minWidth: 120,
             render: (value: unknown, row: Record<string, unknown>) => {
+                if (isPolicyGroupRow(row)) return null;
                 const children = value as ChildSettingInfo[] | null;
                 const rowId = String(row._id ?? '');
                 if (!children || children.length === 0) {
                     return <span className="text-xs text-muted-foreground">—</span>;
                 }
-                const searchLower = activeSearch.toLowerCase().trim();
-                const matching = searchLower ? findMatchingChildSettings(children, searchLower) : [];
+                const matching = findMatchingChildren(children, activeSearch);
                 const isExpanded = expandedRows.has(rowId) || matching.length > 0;
                 const totalCount = countChildSettings(children);
+                const firewallRuleCount = Number(row.firewallRuleCount ?? 0);
                 return (
                     <div className="space-y-1">
                         <button
@@ -880,19 +993,19 @@ export default function PolicySettingsPage() {
                             className="flex items-center gap-1 text-xs text-primary hover:underline"
                         >
                             {isExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                            {totalCount} child settings
+                            {firewallRuleCount > 0 ? `${firewallRuleCount} firewall rule${firewallRuleCount === 1 ? '' : 's'}` : `${totalCount} child settings`}
                             {matching.length > 0 && <span className="text-amber-600 font-semibold">({matching.length} match{matching.length > 1 ? 'es' : ''})</span>}
                         </button>
                         {isExpanded && (
                             <div className="ml-4 space-y-1 border-l-2 border-gray-200 pl-2">
-                                {renderChildSettingNodes(children, searchLower)}
+                                {renderChildSettingNodes(children, activeSearch)}
                             </div>
                         )}
                     </div>
                 );
             }
         }
-    ], [activeSearch, expandedRows, sourceLabel, sourceBadgeClass, toggleRowExpansion, setPeersDialogInfo, setMigrationDialogInfo]);
+    ], [activeSearch, expandedRows, expandedPolicies, sourceLabel, sourceBadgeClass, toggleRowExpansion, togglePolicy, setPeersDialogInfo, setMigrationDialogInfo]);
 
     // ── Render ────────────────────────────────────────────────────────────────
 
@@ -1047,6 +1160,7 @@ export default function PolicySettingsPage() {
                                     {platformFilter.map(f => <Badge key={f} variant="outline" className="text-xs">Platform: {f}</Badge>)}
                                     {statusFilter.map(f => <Badge key={f} variant="outline" className="text-xs">Status: {f}</Badge>)}
                                     {assignedFilter.map(f => <Badge key={f} variant="outline" className="text-xs">Assigned: {f === 'true' ? 'Yes' : 'No'}</Badge>)}
+                                    {firewallOnly && <Badge variant="outline" className="text-xs">Preset: Firewall</Badge>}
                                 </div>
                             )}
                         </CardHeader>
@@ -1054,20 +1168,20 @@ export default function PolicySettingsPage() {
                         {isFiltersExpanded && (
                             <CardContent className="space-y-4">
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                                    <div className="space-y-2">
-                                        <label className="text-sm font-medium dark:text-gray-200">Source</label>
+                                    <div className="space-y-2" role="group" aria-labelledby="filter-label-source">
+                                        <span id="filter-label-source" className="block text-sm font-medium dark:text-gray-200">Source</span>
                                         <MultiSelect options={sourceOptions} selected={sourceFilter} onChange={setSourceFilter} placeholder="All sources…" />
                                     </div>
-                                    <div className="space-y-2">
-                                        <label className="text-sm font-medium dark:text-gray-200">Platform</label>
+                                    <div className="space-y-2" role="group" aria-labelledby="filter-label-platform">
+                                        <span id="filter-label-platform" className="block text-sm font-medium dark:text-gray-200">Platform</span>
                                         <MultiSelect options={platformOptions} selected={platformFilter} onChange={setPlatformFilter} placeholder="All platforms…" />
                                     </div>
-                                    <div className="space-y-2">
-                                        <label className="text-sm font-medium dark:text-gray-200">Status</label>
+                                    <div className="space-y-2" role="group" aria-labelledby="filter-label-status">
+                                        <span id="filter-label-status" className="block text-sm font-medium dark:text-gray-200">Status</span>
                                         <MultiSelect options={statusOptions} selected={statusFilter} onChange={setStatusFilter} placeholder="All statuses…" />
                                     </div>
-                                    <div className="space-y-2">
-                                        <label className="text-sm font-medium dark:text-gray-200">Assignment</label>
+                                    <div className="space-y-2" role="group" aria-labelledby="filter-label-assignment">
+                                        <span id="filter-label-assignment" className="block text-sm font-medium dark:text-gray-200">Assignment</span>
                                         <MultiSelect options={assignedOptions} selected={assignedFilter} onChange={setAssignedFilter} placeholder="All…" />
                                     </div>
                                 </div>
@@ -1199,6 +1313,24 @@ export default function PolicySettingsPage() {
                             );
                         })()}
 
+                        {/* Firewall preset: firewall settings and rules of every source (#1270) */}
+                        {stats.firewall > 0 && (
+                            <button
+                                onClick={() => setFirewallOnly(v => !v)}
+                                title={firewallOnly ? 'Remove the Firewall preset' : 'Show firewall settings and rules only'}
+                                className="focus:outline-none"
+                                data-testid="firewall-stat-chip"
+                                aria-pressed={firewallOnly}
+                            >
+                                <Badge
+                                    variant="outline"
+                                    className={`cursor-pointer hover:opacity-80 transition-opacity bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300 border-sky-200 dark:border-sky-700 flex items-center gap-1 ${firewallOnly ? 'ring-2 ring-offset-1 ring-sky-500' : ''}`}
+                                >
+                                    <Shield className="h-3 w-3" /> {stats.firewall} firewall setting{stats.firewall !== 1 ? 's' : ''}
+                                </Badge>
+                            </button>
+                        )}
+
                         {/* Showing X of Y when any filter active */}
                         {activeFilterCount > 0 && (
                             <span className="text-xs text-muted-foreground self-center ml-1">
@@ -1209,16 +1341,97 @@ export default function PolicySettingsPage() {
                 </>
             )}
 
+            {/* #1270: the policies ticked for the inline compare */}
+            {settings.length > 0 && !error && selectedPolicyKeys.length > 0 && (
+                <Card className="border-blue-200 bg-blue-50/60 dark:bg-blue-900/10 dark:border-blue-800" data-testid="policy-selection-bar">
+                    <CardContent className="p-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-3">
+                            <span className="text-sm text-blue-800 dark:text-blue-200">
+                                {selectedPolicyKeys.length} {selectedPolicyKeys.length === 1 ? 'policy' : 'policies'} selected
+                            </span>
+                            <Button variant="outline" size="sm" onClick={() => { setSelectedPolicyKeys([]); setCompareOpen(false); }}>
+                                Clear selection
+                            </Button>
+                        </div>
+                        <Button variant="outline" size="sm" disabled={selectedPolicyKeys.length < 2} onClick={() => setCompareOpen(true)}>
+                            <Columns3 className="h-4 w-4 mr-2" /> Compare
+                        </Button>
+                    </CardContent>
+                </Card>
+            )}
+
+            {/* #1270: the inline compare of the ticked policies */}
+            {settings.length > 0 && !error && compareOpen && (
+                <PolicySettingsCompare
+                    policies={comparePolicies}
+                    rows={compareRows}
+                    sourceLabel={sourceLabel}
+                    sourceBadgeClass={sourceBadgeClass}
+                    onRemovePolicy={key => setSelectedPolicyKeys(prev => prev.filter(k => k !== key))}
+                    onClose={() => setCompareOpen(false)}
+                />
+            )}
+
+            {/* #1270: Flat, or one row per policy that unfolds into its settings */}
+            {settings.length > 0 && !error && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs text-gray-500 dark:text-gray-400">
+                        {viewMode === 'byPolicy'
+                            ? `${policyRows.length} policies · ${filteredSettings.length} settings`
+                            : `${filteredSettings.length} settings`}
+                    </span>
+                    <div className="inline-flex rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden" role="group" aria-label="View mode">
+                        <Button
+                            variant={viewMode === 'flat' ? 'secondary' : 'ghost'}
+                            size="sm"
+                            className="rounded-none"
+                            onClick={() => changeViewMode('flat')}
+                            aria-pressed={viewMode === 'flat'}
+                        >
+                            <List className="h-4 w-4 mr-2" />
+                            Flat
+                        </Button>
+                        <Button
+                            variant={viewMode === 'byPolicy' ? 'secondary' : 'ghost'}
+                            size="sm"
+                            className="rounded-none border-l border-gray-300 dark:border-gray-600"
+                            onClick={() => changeViewMode('byPolicy')}
+                            aria-pressed={viewMode === 'byPolicy'}
+                        >
+                            <Layers className="h-4 w-4 mr-2" />
+                            By policy
+                        </Button>
+                    </div>
+                </div>
+            )}
+
             {/* Table */}
             {settings.length > 0 && !error && (
                 <DataTable
-                    data={filteredSettings}
+                    data={viewMode === 'byPolicy' ? policyRows : filteredSettings}
                     columns={columns}
                     showPagination={true}
+                    currentPage={currentPage}
+                    onPageChange={setCurrentPage}
                     showSearch={true}
-                    searchPlaceholder="Search settings, policies, values…"
-                    searchExcludeKeys={['conflictPeers']}
+                    searchPlaceholder="Search settings, values…"
+                    searchExcludeKeys={SETTINGS_SEARCH_EXCLUDE_KEYS}
+                    searchFilter={viewMode === 'byPolicy' ? policySearchFilter : undefined}
                     onSearchChange={setActiveSearch}
+                    selectedRows={selectedPolicyKeys}
+                    onSelectionChange={setSelectedPolicyKeys}
+                    onRowClick={viewMode === 'byPolicy'
+                        ? (row) => { if (isPolicyGroupRow(row)) togglePolicy(String(row.__key)); }
+                        : undefined}
+                    childRows={viewMode === 'byPolicy'
+                        ? (row) => (isPolicyGroupRow(row) && expandedPolicies.has(String(row.__key))
+                            ? filterRowsBySearchTerm((row.settings as FlatSetting[]) ?? [], activeSearch, SETTINGS_SEARCH_EXCLUDE_KEYS)
+                                .map(s => ({ ...s, __child: true }))
+                            : null)
+                        : undefined}
+                    rowClassName={viewMode === 'byPolicy'
+                        ? (row) => (row.__child === true ? 'bg-blue-50/40 dark:bg-blue-900/10' : '')
+                        : undefined}
                     className="relative overflow-hidden transition-all duration-300 hover:shadow-2xl bg-white/60 dark:bg-gray-900/30 backdrop-blur-lg border border-white/30 dark:border-white/10"
                 />
             )}

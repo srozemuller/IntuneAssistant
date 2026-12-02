@@ -55,6 +55,9 @@ interface DataTableProps {
     /** Top-level row keys to skip when building the search corpus — e.g. contextual/related-record
      * data (like conflict peers) that shouldn't make an unrelated row match a search term. */
     searchExcludeKeys?: string[];
+    /** Replaces the default search (`filterRowsBySearchTerm`) for a table whose search must follow its own rules,
+     * such as the "By policy" view of the Policy Settings Overview: gets the rows and the search term, returns the rows that match. */
+    searchFilter?: (rows: Record<string, unknown>[], term: string) => Record<string, unknown>[];
     selectedRows?: string[];
     onSelectionChange?: (rowIds: string[]) => void;
     expandedRowRender?: (row: Record<string, unknown>) => React.ReactNode | null;
@@ -135,6 +138,7 @@ function DataTableComponent(props: DataTableProps) {
         showSearch = true,
         searchPlaceholder = "Search...",
         searchExcludeKeys,
+        searchFilter,
         onSelectionChange,
         selectedRows = [],
         expandedRowRender,
@@ -404,8 +408,8 @@ function DataTableComponent(props: DataTableProps) {
 
     // Memoize filtered data to prevent unnecessary recalculations
     const filteredData = useMemo(
-        () => filterRowsBySearchTerm(data, debouncedSearchTerm, searchExcludeKeys),
-        [data, debouncedSearchTerm, searchExcludeKeys]
+        () => searchFilter ? searchFilter(data, debouncedSearchTerm) : filterRowsBySearchTerm(data, debouncedSearchTerm, searchExcludeKeys),
+        [data, debouncedSearchTerm, searchExcludeKeys, searchFilter]
     );
 
     // Memoize sorted data to prevent unnecessary recalculations

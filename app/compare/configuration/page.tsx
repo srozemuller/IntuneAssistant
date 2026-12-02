@@ -38,6 +38,8 @@ import {
 import { useApiRequest } from '@/hooks/useApiRequest';
 import { useExportTenantId } from '@/hooks/useExportTenantId';
 import { buildExportFilename } from '@/lib/exportFilename';
+import { isGenericGroupCollectionName } from '@/lib/settingDisplayName';
+import { buttonProps, NO_TOGGLE } from '@/lib/buttonProps';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -840,11 +842,13 @@ function analyzePolicy(uploaded: UploadedPolicy, allTenantPolicies: TenantPolicy
         }
 
         // Resolve friendly setting name from tenant data
+        // An uploaded "Top Level Setting Group Collection" counts as no name: the tenant's readable name is used (#1270).
+        const uploadedNameUsable = setting.displayName !== setting.id && !isGenericGroupCollectionName(setting.displayName);
         const resolvedDisplayName =
-            setting.displayName !== setting.id
+            uploadedNameUsable
                 ? setting.displayName
                 : hits.find(h => h.displayName && h.displayName !== setting.id)?.displayName
-                    ?? setting.id;
+                    ?? (setting.displayName || setting.id);
 
         // Resolve friendly value for the UPLOADED setting:
         // 1. Already set from options map in uploaded JSON
@@ -951,6 +955,8 @@ interface AnalysisRow {
     platform: string;
     isAssigned: boolean;
     settingName: string;
+    // The readable name of a root group collection (#1270); missing on every other row and on an older API.
+    settingDisplayName?: string | null;
     settingValue: string;
     settingId?: string | null;
     settingValueId?: string | null;
@@ -1000,7 +1006,7 @@ function buildTenantPoliciesFromAnalysisRows(rows: AnalysisRow[]): Map<PolicyKin
                 id: row.settingId ?? row.settingName,
                 policyId: row.policyId,
                 policyName: row.policyName,
-                settingName: row.settingName,
+                settingName: row.settingDisplayName ?? row.settingName,
                 settingValue: row.settingValue,
                 settingValueId: row.settingValueId ?? null,
                 childSettingInfo: row.childSettingInfo,
@@ -1175,7 +1181,7 @@ function MigrationCallout({ info }: { info: OmaCatalogMigrationInfo }) {
     const [copied, setCopied] = useState(false);
     const copyName = (e: React.MouseEvent) => {
         e.stopPropagation();
-        navigator.clipboard.writeText(info.catalogDisplayName).then(() => {
+        void navigator.clipboard.writeText(info.catalogDisplayName).then(() => {
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
         });
@@ -1361,7 +1367,7 @@ function SettingCoverageDashboard({ items, filesUploadedCount, settingsCheckedCo
             <div key={it.key}>
                 <div
                     className={`grid grid-cols-[auto_1fr_16px_1fr_auto] gap-3 px-4 py-3 items-center transition-colors ${hasOccurrences ? 'cursor-pointer hover:bg-black/2 dark:hover:bg-white/2' : ''}`}
-                    onClick={() => hasOccurrences && toggle(it.key)}
+                    {...(hasOccurrences ? buttonProps(() => toggle(it.key)) : {})}
                 >
                     <span className="w-5 shrink-0 text-muted-foreground">
                         {hasOccurrences
@@ -1392,7 +1398,7 @@ function SettingCoverageDashboard({ items, filesUploadedCount, settingsCheckedCo
                     <ArrowRight className="h-3.5 w-3.5 text-muted-foreground/40 shrink-0" />
 
                     {/* Tenant result side */}
-                    <div className="min-w-0 text-xs" onClick={e => e.stopPropagation()}>
+                    <div className="min-w-0 text-xs" {...NO_TOGGLE}>
                         {it.isGroup ? (
                             hasOccurrences ? (
                                 <>
@@ -1569,7 +1575,7 @@ function SettingCoverageDashboard({ items, filesUploadedCount, settingsCheckedCo
                     <label className="flex items-center gap-1.5 cursor-pointer select-none text-xs text-muted-foreground hover:text-foreground mr-1">
                         <input type="checkbox" checked={groupBySource} onChange={e => setGroupBySource(e.target.checked)}
                             className="rounded border-input h-3.5 w-3.5 accent-primary" />
-                        Group by source policy
+                        <span>Group by source policy</span>
                     </label>
                     <Search className="h-3.5 w-3.5 text-muted-foreground" />
                     <input type="text" placeholder="Search settings…" value={search} onChange={e => setSearch(e.target.value)}
@@ -1678,7 +1684,7 @@ function ConfigCoverageRows({ settingAnalyses, policyKey, externalFilter }: {
                     <label className="flex items-center gap-1.5 cursor-pointer select-none text-xs text-muted-foreground hover:text-foreground mr-3">
                         <input type="checkbox" checked={sourceOnly} onChange={e => setSourceOnly(e.target.checked)}
                             className="rounded border-input h-3.5 w-3.5 accent-primary" />
-                        Source settings only
+                        <span>Source settings only</span>
                     </label>
                     <Search className="h-3.5 w-3.5 text-muted-foreground" />
                     <input type="text" placeholder="Search settings…" value={search} onChange={e => setSearch(e.target.value)}
@@ -1716,7 +1722,7 @@ function ConfigCoverageRows({ settingAnalyses, policyKey, externalFilter }: {
                                 {/* Setting header row */}
                                 <div
                                     className={`grid grid-cols-[auto_1fr_auto_auto] px-4 py-3 items-center transition-colors ${hasOccurrences ? 'cursor-pointer hover:bg-black/2 dark:hover:bg-white/2' : ''}`}
-                                    onClick={() => hasOccurrences && toggle(key)}
+                                    {...(hasOccurrences ? buttonProps(() => toggle(key)) : {})}
                                 >
                                     <span className="w-5 shrink-0 text-muted-foreground">
                                         {hasOccurrences
@@ -1731,7 +1737,7 @@ function ConfigCoverageRows({ settingAnalyses, policyKey, externalFilter }: {
                                             <p className="font-mono text-[10px] text-muted-foreground/50 break-all leading-tight">{sa.setting.id}</p>
                                         )}
                                     </div>
-                                    <span className="px-4 w-48 min-w-0 text-xs" onClick={e => e.stopPropagation()}>
+                                    <span className="px-4 w-48 min-w-0 text-xs" {...NO_TOGGLE}>
                                         {uploadedDisplay
                                             ? <span className="font-medium">{uploadedDisplay}</span>
                                             : <span className="italic text-muted-foreground/50">—</span>}
@@ -1867,7 +1873,7 @@ const ConfigResultCard = React.memo(function ConfigResultCard({ row }: { row: Te
         <Card className="overflow-hidden">
             {/* Header */}
             <div className="flex items-center gap-3 p-4 cursor-pointer hover:bg-muted/30 transition-colors border-b"
-                onClick={() => setIsExpanded(e => !e)}>
+                {...buttonProps(() => setIsExpanded(e => !e))}>
                 {isExpanded
                     ? <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
                     : <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />}
@@ -1987,7 +1993,7 @@ const ConfigResultCard = React.memo(function ConfigResultCard({ row }: { row: Te
                                     return (
                                         <div key={i}>
                                             <div className={`grid grid-cols-[2fr_1fr_1fr_auto] gap-2 px-4 py-2.5 items-start cursor-pointer hover:bg-muted/10 ${rowBg}`}
-                                                onClick={() => toggleSetting(key)}>
+                                                {...buttonProps(() => toggleSetting(key))}>
                                                 <div className="flex items-start gap-2 min-w-0">
                                                     {isSettingExpanded
                                                         ? <ChevronDown className="h-3 w-3 text-muted-foreground mt-0.5 shrink-0" />
@@ -2306,7 +2312,7 @@ export default function ConfigurationComparePage() {
             };
             reader.readAsText(file);
         }));
-        Promise.all(readers).then(newPolicies => {
+        void Promise.all(readers).then(newPolicies => {
             setUploadedPolicies(prev => {
                 const existingNames = new Set(prev.map(p => p.fileName));
                 return [...prev, ...newPolicies.filter(p => !existingNames.has(p.fileName))];
@@ -2536,7 +2542,7 @@ export default function ConfigurationComparePage() {
                         onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
                         onDragLeave={() => setIsDragging(false)}
                         onDrop={handleDrop}
-                        onClick={e => { e.stopPropagation(); fileInputRef.current?.click(); }}
+                        {...buttonProps(() => fileInputRef.current?.click())}
                     >
                         <Upload className={`h-10 w-10 mx-auto mb-3 ${isDragging ? 'text-primary' : 'text-muted-foreground'}`} />
                         <p className="font-medium text-sm">{isDragging ? 'Drop files here' : 'Click or drag & drop JSON files here'}</p>
@@ -2586,7 +2592,7 @@ export default function ConfigurationComparePage() {
                         </div>
                     )}
 
-                    <div className="flex items-center gap-3" onClick={e => e.stopPropagation()}>
+                    <div className="flex items-center gap-3">
                         <Button onClick={() => fetchTenantData(false)} disabled={!uploadedPolicies.length || loading || !accounts.length} className="gap-2">
                             <Search className="h-4 w-4" />
                             {hasFetched ? 'Re-run Analysis' : 'Compare Against Tenant'}
@@ -2775,7 +2781,7 @@ export default function ConfigurationComparePage() {
                                 return (
                                     <Card key={analysis.uploadedPolicy.fileName} className="overflow-hidden">
                                         {/* Policy header */}
-                                        <div className="flex items-center gap-3 p-4 cursor-pointer hover:bg-muted/30 transition-colors" onClick={() => togglePolicy(analysis.uploadedPolicy.fileName)}>
+                                        <div className="flex items-center gap-3 p-4 cursor-pointer hover:bg-muted/30 transition-colors" {...buttonProps(() => togglePolicy(analysis.uploadedPolicy.fileName))}>
                                             {isExpanded ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
                                             <FileJson className="h-5 w-5 text-primary" />
                                             <div className="flex-1 min-w-0">
