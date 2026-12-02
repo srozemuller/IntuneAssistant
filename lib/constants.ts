@@ -133,3 +133,5 @@ export const ITEMS_PER_PAGE = 25;
 
 // localStorage: the Assignments Overview view mode ('flat' | 'byPolicy'), remembered per browser.
 export const ASSIGNMENTS_OVERVIEW_VIEW_MODE_KEY = 'assignmentsOverviewViewMode';
+// localStorage: the Policy Settings Overview view mode ('flat' | 'byPolicy'), remembered per browser (#1270).
+export const POLICY_SETTINGS_VIEW_MODE_KEY = 'policySettingsViewMode';
