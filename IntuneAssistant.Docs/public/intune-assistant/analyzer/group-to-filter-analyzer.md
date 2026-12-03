@@ -19,6 +19,7 @@ This tool scans all your device-based dynamic groups, compares their membership 
 5. Use the **Convertibility** dropdown to show only groups that are fully convertible, partially convertible, or not convertible.
 6. Use the **Filter match** dropdown to show only groups that already have a matching filter, or only those that don't.
 7. Click any group name to open a detail panel showing the full analysis.
+8. Click **Export** next to **Refresh** to download the groups the table shows (see [Exporting the results](#exporting-the-results)).
 
 ---
 
@@ -54,6 +55,30 @@ Clicking a group name opens a dialog showing:
 - Each mappable property and its filter equivalent
 - Any unmappable properties and why they can't be converted
 - All existing filters that match, with their platform and match type
+
+---
+
+## Exporting the Results
+
+The **Export** button writes the groups the table shows after the search bar, the **Convertibility** and **Filter match** dropdowns and the table's own search box, as CSV, PDF or HTML. A group you filtered out is not in the file. While the table shows no group, there is no **Export** button.
+
+The export has one row per group with these columns:
+
+| Column | What It Holds |
+|--------|---------------|
+| Group name | The name of the dynamic group |
+| Membership rule | The full membership rule. A line break in the rule is written as a space, so every group stays on one line |
+| Convertibility | Convertible, Partial or Not Convertible, as the badge in the table |
+| Mappable properties | The properties that map to a filter property, separated by commas |
+| Unmappable properties | The properties that have no filter equivalent, separated by commas |
+| Suggested filter rule | The filter rule the analyzer suggests, empty when it cannot build one |
+| Matching existing filters | Each matching filter as `name (Exact)` or `name (Partial)`, separated by commas, or `None` |
+
+The export holds the same groups as the page: device-based dynamic groups that are used in an Intune assignment. User-based dynamic groups and groups no assignment uses are not in it.
+
+**Filename:** `<tenant id>-dynamic-groups-filter-analysis-<date>-<time>.<extension>`. The tenant id is the id of the tenant you are working in.
+
+The CSV export separates its columns with `;`. A `;` inside a membership rule is not escaped, so open the file with care when a rule holds one.
 
 ---
 
@@ -112,3 +137,6 @@ The **Existing Filter Match** column and detail panel show you any filters that 
 
 **Why is my group showing as Partial?**
 Part of the membership rule uses a property that Intune filters don't support (e.g. `device.extensionAttribute1`). You'd need to keep the group for that part of the targeting, or re-evaluate whether that clause is necessary.
+
+**Can I export every dynamic group of my tenant?**
+No. The export holds the groups the analyzer lists, which are the device-based dynamic groups used in an Intune assignment.

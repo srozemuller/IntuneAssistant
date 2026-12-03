@@ -11,6 +11,9 @@ import { MultiSelect, Option } from '@/components/ui/multi-select';
 import type { GroupFilterAnalysisSummaryDto, FilterConvertibility } from '@/types/groupFilterAnalyzer';
 import type { DynamicGroupFilterAnalysis } from '@/types/dynamicGroupFilterAnalysis';
 import { DynamicGroupFilterAnalysisDialog } from '@/components/DynamicGroupFilterAnalysisDialog';
+import { ExportButton } from '@/components/ExportButton';
+import { filterRowsBySearchTerm } from '@/lib/tableSearch';
+import { groupFilterAnalyzerExportData } from '@/lib/groupFilterAnalyzerExport';
 
 interface ApiResponse {
     status: string;
@@ -52,6 +55,7 @@ export default function GroupFilterAnalyzerPage() {
     const [searchQuery, setSearchQuery] = useState('');
     const [convertibilityFilter, setConvertibilityFilter] = useState<string[]>([]);
     const [matchFilter, setMatchFilter] = useState<string[]>([]);
+    const [tableSearchTerm, setTableSearchTerm] = useState('');
 
     // Detail dialog
     const [selectedGroup, setSelectedGroup] = useState<GroupFilterAnalysisSummaryDto | null>(null);
@@ -108,6 +112,8 @@ export default function GroupFilterAnalyzerPage() {
             return true;
         });
     }, [groups, searchQuery, convertibilityFilter, matchFilter]);
+    // The rows the export holds (#1487): after the page's search and filters and the table's own search box.
+    const exportRows = useMemo(() => filterRowsBySearchTerm(filtered as unknown as Record<string, unknown>[], tableSearchTerm), [filtered, tableSearchTerm]);
 
     const totalPages = Math.ceil(filtered.length / itemsPerPage);
 
@@ -208,10 +214,13 @@ export default function GroupFilterAnalyzerPage() {
                         Analyzes all dynamic groups and checks if they can be replaced by assignment filters.
                     </p>
                 </div>
+                <div className="flex items-center gap-2">
                 <Button onClick={fetchData} disabled={loading} variant="outline" size="sm">
                     <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
                     Refresh
                 </Button>
+                {exportRows.length > 0 && (<ExportButton data={groupFilterAnalyzerExportData(exportRows as unknown as GroupFilterAnalysisSummaryDto[], value => convertibilityConfig[value as FilterConvertibility]?.label ?? value)} variant="outline" size="sm" />)}
+                </div>
             </div>
 
             {/* Summary cards */}
@@ -315,6 +324,7 @@ export default function GroupFilterAnalyzerPage() {
                     itemsPerPage={itemsPerPage}
                     onPageChange={setCurrentPage}
                     onItemsPerPageChange={(n) => { setItemsPerPage(n); setCurrentPage(1); }}
+                    onSearchChange={setTableSearchTerm}
                 />
             )}
 

@@ -39,6 +39,7 @@ import {AssignmentFilter} from "@/types/assignmentFilter";
 ;
 import {AssignmentWarningIcon} from "@/components/AssignmentWarningIcon";
 ;
+import { AssignmentFilterUsageView, FilterAssignmentsViewSwitch } from '@/components/AssignmentFilterUsageView';
 
 interface ApiResponse {
     status: string;
@@ -130,6 +131,10 @@ export default function AssignmentsOverview() {
     const [filterSearch, setFilterSearch] = useState<string>('');
     const [filterPlatformFilter, setFilterPlatformFilter] = useState<string[]>([]);
     const [filterManagementTypeFilter, setFilterManagementTypeFilter] = useState<string[]>([]);
+    // Filter overview (#1487): the view, whether `assignments` holds every assignment of the tenant, and whether the filters failed to load.
+    const [pageView, setPageView] = useState<'assignments' | 'filters'>('assignments');
+    const [hasAllAssignments, setHasAllAssignments] = useState(false);
+    const [filtersLoadFailed, setFiltersLoadFailed] = useState(false);
 
     const isValidGuid = (str: string): boolean => {
         const guidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -198,6 +203,7 @@ export default function AssignmentsOverview() {
 
     const fetchGroupAssignments = async (groupId: string) => {
         if (!accounts.length) return;
+        setHasAllAssignments(false);
 
         setLoading(true);
         setError(null);
@@ -345,6 +351,7 @@ export default function AssignmentsOverview() {
 
     const fetchAssignmentsData = async () => {
         if (!accounts.length) return;
+        setHasAllAssignments(false);
 
 
         const response = await request<ApiResponse>(
@@ -366,6 +373,7 @@ export default function AssignmentsOverview() {
         if (Array.isArray(assignmentsData)) {
             setAssignments(assignmentsData);
             setFilteredAssignments(assignmentsData);
+            setHasAllAssignments(true);
         } else {
             console.error('API response data is not an array:', assignmentsData);
             setAssignments([]);
@@ -396,6 +404,7 @@ export default function AssignmentsOverview() {
     // Add new function to fetch assignments by filter
     const fetchFilterAssignments = async (filterId: string) => {
         if (!accounts.length) return;
+        setHasAllAssignments(false);
 
         setLoading(true);
         setError(null);
@@ -446,6 +455,7 @@ export default function AssignmentsOverview() {
         if (!accounts.length) return;
 
         setFiltersLoading(true);
+        setFiltersLoadFailed(false);
 
         try {
             const responseData = await request<{ status: number; message: string; details: unknown[]; data: AssignmentFilter[] }>(
@@ -456,6 +466,7 @@ export default function AssignmentsOverview() {
             if (!responseData) {
                 console.error('No response received from filters API');
                 setFilters([]);
+                setFiltersLoadFailed(true);
                 return;
             }
 
@@ -465,6 +476,7 @@ export default function AssignmentsOverview() {
             } else {
                 console.error('Filters API response is not an array:', responseData);
                 setFilters([]);
+                setFiltersLoadFailed(true);
             }
         } catch (error) {
             if (error instanceof Error && error.name === 'AbortError') {
@@ -473,6 +485,7 @@ export default function AssignmentsOverview() {
             }
             console.error('Failed to fetch filters:', error);
             setFilters([]);
+            setFiltersLoadFailed(true);
         } finally {
             setFiltersLoading(false);
         }
@@ -769,6 +782,7 @@ export default function AssignmentsOverview() {
     const clearAssignments = () => {
         setAssignments([]);
         setFilteredAssignments([]);
+        setHasAllAssignments(false);
         setError(null);
         clearFilters();
     };
@@ -998,6 +1012,7 @@ export default function AssignmentsOverview() {
                                 <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`}/>
                                 Refresh
                             </Button>
+                            {pageView === 'assignments' && (
                             <ExportButton
                                 exportOptions={[
                                     {
@@ -1009,6 +1024,7 @@ export default function AssignmentsOverview() {
                                 variant="outline"
                                 size="sm"
                             />
+                            )}
                         </>
                     ) : (
                         <>
@@ -1026,6 +1042,7 @@ export default function AssignmentsOverview() {
                                         cancel();
                                         setAssignments([]);
                                         setFilteredAssignments([]);
+                                        setHasAllAssignments(false);
                                         setError(null);
                                         setLoading(false);
                                         setIsCancelled(true);
@@ -1042,6 +1059,8 @@ export default function AssignmentsOverview() {
                     )}
                 </div>
             </div>
+
+            <FilterAssignmentsViewSwitch view={pageView} onChange={setPageView} />
 
             {/* Error Display */}
             {error && (
@@ -1063,6 +1082,7 @@ export default function AssignmentsOverview() {
                 </Card>
             )}
 
+            {pageView === 'assignments' && (<>
             {assignments.length === 0 && !loading && !error && (
                 <Card className="relative overflow-hidden transition-all duration-300 hover:shadow-2xl bg-white/60 dark:bg-gray-900/30 backdrop-blur-lg border border-white/30 dark:border-white/10">
                     <CardHeader className="text-center pb-4">
@@ -1110,7 +1130,11 @@ export default function AssignmentsOverview() {
                                     <CardTitle>Select Assignment Filter</CardTitle>
                                 </div>
                                 <Button variant="outline" size="sm" onClick={() => {
+                                    // Close empties the filter list, which then no longer matches the tenant, so the
+                                    // Filter overview drops back to offering the full load instead of saying the
+                                    // tenant has no filters (#1487).
                                     setFilters([]);
+                                    setHasAllAssignments(false);
                                     setSelectedFilterForSearch(null);
                                     setFilterSearch('');
                                 }}>
@@ -1244,6 +1268,7 @@ export default function AssignmentsOverview() {
                                                     setFilterSearch('');
                                                     setAssignments([]);
                                                     setFilteredAssignments([]);
+                                                    setHasAllAssignments(false);
                                                 }}className="hover:bg-white/20 dark:hover:bg-white/10"
                                             >
                                                 <X className="h-4 w-4" />
@@ -1256,6 +1281,7 @@ export default function AssignmentsOverview() {
                     </Card>
                 </div>
             )}
+            </>)}
 
             {/* Loading state with skeleton */}
             {loading && (
@@ -1278,8 +1304,10 @@ export default function AssignmentsOverview() {
                     buttonText="Load Assignments"
                 />
             )}
+            {pageView === 'filters' && (<AssignmentFilterUsageView filters={filters} assignments={assignments} hasAllAssignments={hasAllAssignments} loading={loading} filtersLoadFailed={filtersLoadFailed} onLoad={fetchAssignments} />)}
 
             {/* Filters and table sections */}
+            {pageView === 'assignments' && (<>
             {assignments.length > 0 && !loading && (
                 <>
                     {/* Filters Section */}
@@ -1592,6 +1620,7 @@ export default function AssignmentsOverview() {
                     )}
                 </>
             )}
+            </>)}
 
             <GroupDetailsDialog
                 groupId={selectedGroupId}
