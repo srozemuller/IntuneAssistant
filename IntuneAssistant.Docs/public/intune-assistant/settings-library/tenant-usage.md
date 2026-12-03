@@ -25,7 +25,7 @@ Run the harvest again whenever you want the picture refreshed; the header and ev
 
 ## Requirements
 
-- Any active Intune Assistant account can harvest and see the current state. What you see lasts for your browser session — harvest again next time.
+- Any active Intune Assistant account can harvest and see the current state. What you see lasts for your browser session — harvest again next time. If your browser will not store a harvest (a very large one, or site storage is blocked), the Settings Library says so under the harvest result, and the harvest is then kept only until you reload the page.
 - The account running the harvest needs read access to Intune configuration and to groups — the same permissions the Tenant Overview uses, so no additional consent is normally needed.
 
 ## Common questions

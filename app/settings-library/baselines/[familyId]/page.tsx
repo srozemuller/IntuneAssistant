@@ -191,7 +191,8 @@ export default function BaselineFamilyDetailPage() {
                 </p>
             </div>
 
-            <BaselineCoverageCard familyId={params.familyId} />
+            {/* A harvest here is session-only, so there is no stored harvest to compare against. */}
+            <BaselineCoverageCard familyId={params.familyId} persisted={false} />
 
             <Card>
                 <CardHeader className="pb-3">

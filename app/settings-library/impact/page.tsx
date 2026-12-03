@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { RELEVANCE_META } from '@/lib/baselineCoverage';
 import { Card, CardContent } from '@/components/ui/card';
@@ -8,11 +8,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { DeprecationRadarPanel } from '@/components/DeprecationRadarPanel';
-import { useApiRequest } from '@/hooks/useApiRequest';
-import { SETTINGS_LIBRARY_TENANT_IMPACT_ENDPOINT } from '@/lib/constants';
 import {
     IMPACT_RULES, IMPACT_RULE_ORDER, ImpactFinding, ImpactRuleId, PolicyAssignmentSummary,
-    TenantSettingImpact, intunePolicyUrl,
+    SESSION_TENANT_KEY, TenantSettingImpact, intunePolicyUrl, loadSessionHarvest,
 } from '@/lib/settingsUsage';
 import { settingHref } from '@/lib/settingsLibraryGraph';
 import { WEB_PLATFORMS } from '@/lib/settingsLibraryGraph';
@@ -20,8 +18,6 @@ import {
     AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Download, ExternalLink,
     Filter, Laptop, Loader2, MinusCircle, RefreshCw, Search, ShieldAlert, Users, X,
 } from 'lucide-react';
-
-interface ApiEnvelope<T> { status: string; message?: string | null; data: T }
 
 function formatDate(value?: string | null) {
     if (!value) return '—';
@@ -190,8 +186,6 @@ function FindingGroup({ title, subtitle, findings, defaultOpen, badge }: { title
 }
 
 export default function TenantImpactPage() {
-    const { request } = useApiRequest();
-    const runRef = useRef(0);
     const [impact, setImpact] = useState<TenantSettingImpact | null | undefined>(undefined);
     // 'objects' is the deprecation radar; the assignment views link to it with ?tab=objects.
     const [tab, setTab] = useState<'settings' | 'objects'>('settings');
@@ -210,13 +204,11 @@ export default function TenantImpactPage() {
     const [onlySinceHarvest, setOnlySinceHarvest] = useState(false);
     const [groupBy, setGroupBy] = useState<GroupBy>('rule');
 
-    // Sequential — useApiRequest aborts an in-flight request when a new one starts.
-    const load = useCallback(async () => {
-        const run = ++runRef.current;
-        const impactResponse = await request<ApiEnvelope<TenantSettingImpact>>(SETTINGS_LIBRARY_TENANT_IMPACT_ENDPOINT);
-        if (run !== runRef.current) return;
-        setImpact(impactResponse?.data?.data ?? null);
-    }, [request]);
+    // The harvest is session-only: the report travelled with the harvest result and lives in this
+    // browser session (or in memory until a reload), never on the server.
+    const load = useCallback(() => {
+        setImpact(loadSessionHarvest(SESSION_TENANT_KEY)?.impact ?? null);
+    }, []);
     useEffect(() => { load(); }, [load]);
 
     const all = useMemo(() => impact?.findings ?? [], [impact]);
@@ -329,6 +321,7 @@ export default function TenantImpactPage() {
                             <div className="text-xs text-muted-foreground">
                                 {impact.hasDeviceOsCounts ? `${impact.devicesTotal.toLocaleString()} device${impact.devicesTotal === 1 ? '' : 's'}` : 'device OS versions not available'}
                                 {' · '}{policyOptions.length.toLocaleString()} polic{policyOptions.length === 1 ? 'y' : 'ies'} with findings
+                                {' · this session only'}
                             </div>
                         </div>
                         <Button asChild size="sm" className="gap-1.5 shrink-0">

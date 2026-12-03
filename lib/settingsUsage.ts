@@ -67,15 +67,35 @@ export interface UsageHarvestResult {
 
 // ─── Session-only harvest (no Configuration Management) ─────────────────────
 // Kept in sessionStorage per tenant so the browse, detail and impact pages share it for the
-// duration of the browser session; it never reaches the server.
+// duration of the browser session; it never reaches the server. When the browser refuses the write
+// (quota: a harvest can run to several MB next to MSAL's token cache in the same storage; private
+// mode; blocked site storage), the harvest is kept in this module until the page is reloaded.
 
 const SESSION_KEY = (tenantId: string) => `ia_settings_usage_${tenantId}`;
 
-export function saveSessionHarvest(tenantId: string, result: UsageHarvestResult) {
-    try { sessionStorage.setItem(SESSION_KEY(tenantId), JSON.stringify(result)); } catch { /* quota or private mode — the page state still has it */ }
+/** The key the pages store the harvest under: this edition only reads the signed-in user's own tenant. */
+export const SESSION_TENANT_KEY = 'home';
+
+// Harvests the browser refused to store, per tenant key; lost on a reload.
+const unstoredHarvests = new Map<string, UsageHarvestResult>();
+
+/** True when browser storage holds the harvest; false when only this page's memory does, until a reload. */
+export function saveSessionHarvest(tenantId: string, result: UsageHarvestResult): boolean {
+    try {
+        sessionStorage.setItem(SESSION_KEY(tenantId), JSON.stringify(result));
+        unstoredHarvests.delete(tenantId);
+        return true;
+    } catch {
+        unstoredHarvests.set(tenantId, result);
+        // An older harvest of this tenant must not come back after a reload as the current one.
+        try { sessionStorage.removeItem(SESSION_KEY(tenantId)); } catch { /* storage unavailable */ }
+        return false;
+    }
 }
 
 export function loadSessionHarvest(tenantId: string): UsageHarvestResult | null {
+    const unstored = unstoredHarvests.get(tenantId);
+    if (unstored) return unstored;
     try {
         const raw = sessionStorage.getItem(SESSION_KEY(tenantId));
         return raw ? JSON.parse(raw) as UsageHarvestResult : null;

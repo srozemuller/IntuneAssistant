@@ -15,9 +15,10 @@ import { Input } from '@/components/ui/input';
 import { useApiRequest } from '@/hooks/useApiRequest';
 import { SETTINGS_LIBRARY_EXPLORE_ENDPOINT, SETTINGS_LIBRARY_SETTING_CONTEXT_ENDPOINT } from '@/lib/constants';
 import { WEB_PLATFORMS } from '@/lib/settingsLibraryGraph';
+import { SESSION_TENANT_KEY, loadSessionHarvest } from '@/lib/settingsUsage';
 import {
     EXAMPLE_INTENTS, ExploreArea, ExploreHit, ExploreResult, ExploreTemplate, ContextItem, SettingContext,
-    templateFamilyLabel,
+    overlayContextCounts, overlayCounts, templateFamilyLabel,
 } from '@/lib/settingsExplorer';
 import { HopSide, SettingFocusMap } from '@/components/settings-library/SettingFocusMap';
 import {
@@ -150,7 +151,12 @@ function ExplorePageInner() {
             const response = await request<ApiEnvelope<ExploreResult>>(`${SETTINGS_LIBRARY_EXPLORE_ENDPOINT}?${params}`);
             if (run !== runRef.current) return;
             if (!response) return; // aborted by a newer request
-            const data = response.data?.data ?? null;
+            let data = response.data?.data ?? null;
+            // The harvest is session-only: the counts come from the result this browser session kept.
+            if (data && !data.hasTenantUsage) {
+                const session = loadSessionHarvest(SESSION_TENANT_KEY);
+                if (session) data = overlayCounts(data, session.policyCountsByDefinition);
+            }
             setResult(data);
             setActiveArea(null);
             if (!data) setError(response.data?.message ?? 'The explorer could not load results.');
@@ -183,8 +189,12 @@ function ExplorePageInner() {
             const response = await contextRequest<ApiEnvelope<SettingContext>>(SETTINGS_LIBRARY_SETTING_CONTEXT_ENDPOINT(setting));
             if (run !== contextRunRef.current) return;
             if (!response) { setContext(null); return; } // still the current run and no answer: it failed
-            setContext(response.data?.data ?? null);
-            const data = response.data?.data;
+            let data = response.data?.data ?? null;
+            if (data && !data.hasTenantUsage) {
+                const session = loadSessionHarvest(SESSION_TENANT_KEY);
+                if (session) data = overlayContextCounts(data, session.policyCountsByDefinition);
+            }
+            setContext(data);
             if (data) setWalk(prev => [...prev.filter(x => x.id !== data.settingId), { id: data.settingId, name: data.displayName ?? data.definitionId }].slice(-5));
         })();
         // eslint-disable-next-line react-hooks/exhaustive-deps

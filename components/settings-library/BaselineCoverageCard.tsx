@@ -65,13 +65,14 @@ function SettingRow({ setting, depth = 0 }: { setting: BaselineCoverageSetting; 
     );
 }
 
-export function BaselineCoverageCard({ familyId }: { familyId: string }) {
+export function BaselineCoverageCard({ familyId, persisted }: { familyId: string; persisted: boolean }) {
     const { request } = useApiRequest();
     const runRef = useRef(0);
     const [coverage, setCoverage] = useState<BaselineCoverage | null | undefined>(undefined);
     const [filter, setFilter] = useState<BaselineCoverageStatus | null>(null);
 
     useEffect(() => {
+        if (!persisted) { setCoverage(null); return; }
         const run = ++runRef.current;
         (async () => {
             const response = await request<ApiEnvelope<BaselineCoverage>>(BASELINE_LIBRARY_FAMILY_COVERAGE_ENDPOINT(familyId));
@@ -79,7 +80,7 @@ export function BaselineCoverageCard({ familyId }: { familyId: string }) {
             setCoverage(response?.data?.data ?? null);
         })();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [familyId]);
+    }, [familyId, persisted]);
 
     const visible = useMemo(() => (coverage?.settings ?? []).filter(s => filter === null || s.status === filter), [coverage, filter]);
     const s = coverage?.summary;
@@ -92,7 +93,9 @@ export function BaselineCoverageCard({ familyId }: { familyId: string }) {
                     {coverage?.harvestedAt && <span className="text-xs text-muted-foreground">from your harvest of {new Date(coverage.harvestedAt).toLocaleString()}</span>}
                 </div>
                 <CardDescription>
-                    {coverage === undefined ? 'Comparing…'
+                    {!persisted
+                        ? <>Baseline coverage compares against a stored tenant usage harvest. A harvest here is kept for your browser session only, so there is nothing to compare against; <Link href="/settings-library/impact" className="underline">Tenant Impact</Link> shows what your session harvest found.</>
+                        : coverage === undefined ? 'Comparing…'
                         : coverage === null ? <>No stored harvest yet — <Link href="/settings-library" className="underline">harvest tenant usage</Link> first.</>
                         : s && (
                             <>
