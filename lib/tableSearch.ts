@@ -19,10 +19,13 @@ function collectSearchableValues(value: unknown, out: string[]): void {
 // Space-separated tokens; a token prefixed with "!" (e.g. "!windows") excludes
 // rows matching that term instead of requiring it. Shared by DataTable's own
 // search box and callers that need to export exactly what's currently displayed.
+// `extraValues` adds text that is shown for a row but not stored on it (a name
+// looked up from an id, such as an assignment filter's display name, #603).
 export function filterRowsBySearchTerm<T extends Record<string, unknown>>(
     rows: T[],
     searchTerm: string,
-    excludeKeys?: string[]
+    excludeKeys?: string[],
+    extraValues?: (row: T) => unknown[]
 ): T[] {
     if (!searchTerm.trim()) return rows;
 
@@ -46,6 +49,7 @@ export function filterRowsBySearchTerm<T extends Record<string, unknown>>(
             if (excluded?.has(key)) continue;
             collectSearchableValues(value, values);
         }
+        if (extraValues) collectSearchableValues(extraValues(row), values);
 
         return tokens.every(({ term, negated }) => {
             const matches = values.some(value => value.includes(term));

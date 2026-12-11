@@ -66,6 +66,9 @@ interface DataTableProps {
      * where the parent's nested data already makes the search match. */
     childRows?: (row: Record<string, unknown>) => Record<string, unknown>[] | null | undefined;
     onSearchChange?: (term: string) => void;
+    /** Puts this text in the table's search box whenever it changes, for a page that fills the search from outside
+     * (`?q=` from the tenant search, a saved preset). The user can still edit or clear the box afterwards (#603). */
+    searchValue?: string;
 }
 
 // Memoized TableRow component to prevent unnecessary re-renders
@@ -144,6 +147,7 @@ function DataTableComponent(props: DataTableProps) {
         expandedRowRender,
         childRows,
         onSearchChange,
+        searchValue,
     } = props;
 
     // Local pagination state to support uncontrolled usage
@@ -239,7 +243,11 @@ function DataTableComponent(props: DataTableProps) {
     const [widthsReady, setWidthsReady] = useState(false);
 
     const [sortConfig, setSortConfig] = useState<SortConfig | null>(null);
-    const [searchTerm, setSearchTerm] = useState('');
+    const [searchTerm, setSearchTerm] = useState(searchValue ?? '');
+    // A new value from outside replaces what is in the box; the same value again leaves the user's edits alone.
+    useEffect(() => {
+        if (searchValue !== undefined) setSearchTerm(searchValue);
+    }, [searchValue]);
     const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
     const [resizing, setResizing] = useState<{ columnIndex: number; startX: number; startWidth: number } | null>(null);
     const [columnVisibility, setColumnVisibility] = useState<Record<string, boolean>>(() => {

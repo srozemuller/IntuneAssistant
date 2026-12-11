@@ -79,6 +79,7 @@ export default function AuditSearchPage() {
     const [selectedComponents, setSelectedComponents] = useState<string[]>([]);
     const [selectedActors, setSelectedActors] = useState<string[]>([]);
     const [selectedResults, setSelectedResults] = useState<Array<'Success' | 'Failure' | 'Warning'>>([]);
+    // The table's search box, the page's only search; a saved preset fills it, and saving a preset keeps it.
     const [searchText, setSearchText] = useState('');
 
     // Fetch events on mount if not already loaded
@@ -131,20 +132,8 @@ export default function AuditSearchPage() {
             filtered = filtered.filter(e => new Date(e.activityDateTime) <= dateTo);
         }
 
-        // Apply text search
-        if (searchText && searchText.trim()) {
-            const query = searchText.toLowerCase();
-            filtered = filtered.filter(e =>
-                e.displayName?.toLowerCase().includes(query) ||
-                e.actorUserPrincipalName?.toLowerCase().includes(query) ||
-                e.category?.toLowerCase().includes(query) ||
-                e.activityType?.toLowerCase().includes(query) ||
-                e.componentName?.toLowerCase().includes(query)
-            );
-        }
-
         return filtered;
-    }, [allAvailableEvents, selectedCategories, selectedActivities, selectedActors, selectedComponents, selectedResults, dateFrom, dateTo, searchText]);
+    }, [allAvailableEvents, selectedCategories, selectedActivities, selectedActors, selectedComponents, selectedResults, dateFrom, dateTo]);
 
     // Cascading filter logic: each filter shows only values that exist in events matching OTHER selected filters
     const uniqueCategories = useMemo(() => {
@@ -519,6 +508,86 @@ export default function AuditSearchPage() {
 
     const totalPages = useMemo(() => Math.ceil(totalCount / pageSize), [totalCount, pageSize]);
 
+    // One state at a time: loading, an error, no events, none after the filters, or the table.
+    const renderEvents = () => {
+        if (loading || contextLoading) {
+            return (
+                <div className="flex items-center justify-center py-12">
+                    <Loader2 className="h-8 w-8 animate-spin text-purple-500 mr-3" />
+                    <span className="text-gray-600 dark:text-gray-400">Loading events...</span>
+                </div>
+            );
+        }
+        if (contextError) {
+            return (
+                <div className="text-center py-12">
+                    <XCircle className="h-12 w-12 text-red-500 mx-auto mb-4" />
+                    <p className="text-red-600 dark:text-red-400">{contextError}</p>
+                    <Button onClick={() => fetchData('all', 'all', 'all')} className="mt-4" variant="outline">
+                        Try Again
+                    </Button>
+                </div>
+            );
+        }
+        if (allAvailableEvents.length === 0) {
+            return (
+                <div className="text-center py-12">
+                    <Search className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+                    <p className="text-gray-600 dark:text-gray-400 mb-2">No events found</p>
+                    <p className="text-sm text-gray-500 dark:text-gray-500">Try adjusting your filters or search criteria</p>
+                </div>
+            );
+        }
+        if (filteredEvents.length === 0) {
+            return (
+                <div className="text-center py-12">
+                    <Filter className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+                    <p className="text-gray-600 dark:text-gray-400 mb-2">No events match your filters</p>
+                    <p className="text-sm text-gray-500 dark:text-gray-500">Try adjusting or removing some filters</p>
+                    <Button onClick={clearFilters} className="mt-4" variant="outline">
+                        Clear All Filters
+                    </Button>
+                </div>
+            );
+        }
+        return (
+            <>
+                <DataTable
+                    data={filteredEvents as unknown as Record<string, unknown>[]}
+                    columns={columns}
+                    onSearchChange={setSearchText}
+                    searchValue={searchText}
+                    searchPlaceholder="Search across all fields…"
+                    onRowClick={(row) => router.push(`/audit-events/${(row as unknown as AuditEvent).id}`)}
+                    itemsPerPage={pageSize}
+                />
+                {hasMore && (
+                    <div className="mt-6 flex justify-center">
+                        <Button
+                            onClick={loadMore}
+                            disabled={loadingMore}
+                            variant="outline"
+                            size="lg"
+                            className="min-w-[200px]"
+                        >
+                            {loadingMore ? (
+                                <>
+                                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                    Loading more...
+                                </>
+                            ) : (
+                                <>
+                                    <RefreshCw className="h-4 w-4 mr-2" />
+                                    Load More Events
+                                </>
+                            )}
+                        </Button>
+                    </div>
+                )}
+            </>
+        );
+    };
+
     return (
         <div className="p-4 lg:p-8 space-y-6 w-full max-w-none">
             {/* Header */}
@@ -610,17 +679,6 @@ export default function AuditSearchPage() {
                                 ))}
                             </div>
                         </div>
-                    </div>
-
-                    {/* Search Text */}
-                    <div className="space-y-2">
-                        <Label>Free Text Search</Label>
-                        <Input
-                            placeholder="Search across all fields..."
-                            value={searchText}
-                            onChange={(e) => setSearchText(e.target.value)}
-                            onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-                        />
                     </div>
 
                     {/* Multi-select Filters */}
@@ -880,67 +938,7 @@ export default function AuditSearchPage() {
                     </div>
                 </CardHeader>
                 <CardContent>
-                    {(loading || contextLoading) ? (
-                        <div className="flex items-center justify-center py-12">
-                            <Loader2 className="h-8 w-8 animate-spin text-purple-500 mr-3" />
-                            <span className="text-gray-600 dark:text-gray-400">Loading events...</span>
-                        </div>
-                    ) : contextError ? (
-                        <div className="text-center py-12">
-                            <XCircle className="h-12 w-12 text-red-500 mx-auto mb-4" />
-                            <p className="text-red-600 dark:text-red-400">{contextError}</p>
-                            <Button onClick={() => fetchData('all', 'all', 'all')} className="mt-4" variant="outline">
-                                Try Again
-                            </Button>
-                        </div>
-                    ) : allAvailableEvents.length === 0 ? (
-                        <div className="text-center py-12">
-                            <Search className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                            <p className="text-gray-600 dark:text-gray-400 mb-2">No events found</p>
-                            <p className="text-sm text-gray-500 dark:text-gray-500">Try adjusting your filters or search criteria</p>
-                        </div>
-                    ) : filteredEvents.length === 0 ? (
-                        <div className="text-center py-12">
-                            <Filter className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                            <p className="text-gray-600 dark:text-gray-400 mb-2">No events match your filters</p>
-                            <p className="text-sm text-gray-500 dark:text-gray-500">Try adjusting or removing some filters</p>
-                            <Button onClick={clearFilters} className="mt-4" variant="outline">
-                                Clear All Filters
-                            </Button>
-                        </div>
-                    ) : (
-                        <>
-                            <DataTable
-                                data={filteredEvents as unknown as Record<string, unknown>[]}
-                                columns={columns}
-                                onRowClick={(row) => router.push(`/audit-events/${(row as unknown as AuditEvent).id}`)}
-                                itemsPerPage={pageSize}
-                            />
-                            {hasMore && (
-                                <div className="mt-6 flex justify-center">
-                                    <Button
-                                        onClick={loadMore}
-                                        disabled={loadingMore}
-                                        variant="outline"
-                                        size="lg"
-                                        className="min-w-[200px]"
-                                    >
-                                        {loadingMore ? (
-                                            <>
-                                                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                                                Loading more...
-                                            </>
-                                        ) : (
-                                            <>
-                                                <RefreshCw className="h-4 w-4 mr-2" />
-                                                Load More Events
-                                            </>
-                                        )}
-                                    </Button>
-                                </div>
-                            )}
-                        </>
-                    )}
+                    {renderEvents()}
                 </CardContent>
             </Card>
         </div>
