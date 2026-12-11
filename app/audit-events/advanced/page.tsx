@@ -5,11 +5,8 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Input } from '@/components/ui/input';
 import {
-    Search,
     RefreshCw,
-    X,
     ChevronRight,
     GitBranch,
     Activity,
@@ -26,7 +23,6 @@ import { AuditEvent, AuditResource } from '@/types/auditEvents';
 
 export default function AdvancedAuditPage() {
     const { recentEvents, loading, error: contextError, fetchData } = useAuditEvents();
-    const [searchQuery, setSearchQuery] = useState('');
     const [selectedEvent, setSelectedEvent] = useState<AuditEvent | null>(null);
     const [showVisualizer, setShowVisualizer] = useState(false);
 
@@ -65,18 +61,6 @@ export default function AdvancedAuditPage() {
             new Date(a.activityDateTime).getTime() - new Date(b.activityDateTime).getTime()
         );
     }, [selectedEvent, events]);
-
-    // Filter events
-    const filteredEvents = useMemo(() => {
-        if (!searchQuery.trim()) return events;
-        const query = searchQuery.toLowerCase();
-        return events.filter(event =>
-            event.displayName.toLowerCase().includes(query) ||
-            event.actorUserPrincipalName.toLowerCase().includes(query) ||
-            event.category.toLowerCase().includes(query) ||
-            event.resources?.some(r => r.displayName?.toLowerCase().includes(query)) || false
-        );
-    }, [events, searchQuery]);
 
     const getStatusBadge = (result: string) => {
         const r = result.toLowerCase();
@@ -167,6 +151,44 @@ export default function AdvancedAuditPage() {
         }
     ];
 
+    // One state at a time: loading, an error, no events, or the table. The table's search box is the page's only search.
+    const renderEvents = () => {
+        if (loading && events.length === 0) {
+            return (
+                <div className="flex items-center justify-center py-12">
+                    <RefreshCw className="h-8 w-8 animate-spin text-purple-500" />
+                    <span className="ml-3">Loading events...</span>
+                </div>
+            );
+        }
+        if (contextError) {
+            return (
+                <div className="text-center py-12">
+                    <XCircle className="h-12 w-12 text-red-500 mx-auto mb-4" />
+                    <p className="text-red-600">{contextError}</p>
+                    <Button onClick={handleRefresh} className="mt-4" variant="outline">Try Again</Button>
+                </div>
+            );
+        }
+        if (events.length === 0) {
+            return (
+                <div className="text-center py-12">
+                    <Activity className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+                    <p className="text-gray-600">No audit events found</p>
+                </div>
+            );
+        }
+        return (
+            <DataTable
+                data={events}
+                columns={columns}
+                searchPlaceholder="Search by activity, user, resource, category…"
+                onRowClick={(row) => setSelectedEvent(row as AuditEvent)}
+                rowClassName={(row) => selectedEvent?.id === (row as AuditEvent).id ? 'bg-purple-50 dark:bg-purple-900/20' : ''}
+            />
+        );
+    };
+
     return (
         <div className="p-4 lg:p-8 space-y-6">
             <div className="flex items-center justify-between gap-4">
@@ -188,77 +210,18 @@ export default function AdvancedAuditPage() {
                 </Button>
             </div>
 
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                        <Search className="h-5 w-5" />
-                        Search Events
-                    </CardTitle>
-                    <CardDescription>
-                        {events.length > 0 && `Searching across ${events.length} loaded audit events`}
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="relative">
-                        <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                        <Input
-                            type="text"
-                            placeholder="Search by activity, user, resource, category..."
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            className="pl-10 pr-10"
-                        />
-                        {searchQuery && (
-                            <button
-                                onClick={() => setSearchQuery('')}
-                                className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                            >
-                                <X className="h-4 w-4" />
-                            </button>
-                        )}
-                    </div>
-                    {searchQuery && (
-                        <div className="mt-2 text-sm text-gray-600">
-                            Found {filteredEvents.length} of {events.length} events
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
-
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2">
                     <Card>
                         <CardHeader>
                             <CardTitle>Audit Events</CardTitle>
-                            <CardDescription>Click on an event to see details and related activities</CardDescription>
+                            <CardDescription>
+                                Click on an event to see details and related activities
+                                {events.length > 0 && ` · search across the ${events.length} loaded events in the box above the table`}
+                            </CardDescription>
                         </CardHeader>
                         <CardContent>
-                            {loading && events.length === 0 ? (
-                                <div className="flex items-center justify-center py-12">
-                                    <RefreshCw className="h-8 w-8 animate-spin text-purple-500" />
-                                    <span className="ml-3">Loading events...</span>
-                                </div>
-                            ) : contextError ? (
-                                <div className="text-center py-12">
-                                    <XCircle className="h-12 w-12 text-red-500 mx-auto mb-4" />
-                                    <p className="text-red-600">{contextError}</p>
-                                    <Button onClick={handleRefresh} className="mt-4" variant="outline">Try Again</Button>
-                                </div>
-                            ) : filteredEvents.length === 0 ? (
-                                <div className="text-center py-12">
-                                    <Activity className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                                    <p className="text-gray-600">
-                                        {searchQuery ? 'No events match your search' : 'No audit events found'}
-                                    </p>
-                                </div>
-                            ) : (
-                                <DataTable
-                                    data={filteredEvents}
-                                    columns={columns}
-                                    onRowClick={(row) => setSelectedEvent(row as AuditEvent)}
-                                    rowClassName={(row) => selectedEvent?.id === (row as AuditEvent).id ? 'bg-purple-50 dark:bg-purple-900/20' : ''}
-                                />
-                            )}
+                            {renderEvents()}
                         </CardContent>
                     </Card>
                 </div>

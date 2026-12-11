@@ -11,7 +11,6 @@ import {
     RefreshCw,
     Filter,
     Database,
-    Search,
     X,
     Shield,
     ShieldCheck,
@@ -167,9 +166,10 @@ export default function AssignmentsOverview() {
     const { request, cancel } = useApiRequest();
     // Consent dialog state when not enough permissions
 
-    const [searchQuery, setSearchQuery] = useState('');
-    const applyQueryParam = useCallback((value: string) => setSearchQuery(value), []);
-    // Mirrors DataTable's own built-in search box, so exports can match what's actually shown in the table.
+    // `?q=` (the tenant search) fills the table's search box; the table search is this page's only search.
+    const [searchFromQuery, setSearchFromQuery] = useState<string | undefined>(undefined);
+    const applyQueryParam = useCallback((value: string) => setSearchFromQuery(value), []);
+    // Mirrors DataTable's own search box, so the count and the exports get what the table shows.
     const [tableSearchTerm, setTableSearchTerm] = useState('');
     // Rows come from the assignments endpoint (GET). Filters and scope tags are small lookups and stay page-local.
     const [assignments, setAssignments] = useState<Assignments[]>([]);
@@ -240,7 +240,7 @@ export default function AssignmentsOverview() {
 
 
     const prepareExportData = (): ExportData => {
-        const searchFiltered = filterRowsBySearchTerm(getSearchFilteredData(filteredAssignments), tableSearchTerm);
+        const searchFiltered = displayedAssignments;
 
         const exportColumns: ExportColumn[] = [
             {
@@ -331,7 +331,7 @@ export default function AssignmentsOverview() {
             columns: exportColumns,
             filename: 'assignments-overview',
             title: 'Assignments Overview',
-            description: searchQuery ? `Search results for: "${searchQuery}"` : 'Detailed view of all Intune assignments across your organization',
+            description: tableSearchTerm.trim() ? `Search results for: "${tableSearchTerm.trim()}"` : 'Detailed view of all Intune assignments across your organization',
             stats
         };
     };
@@ -389,28 +389,6 @@ export default function AssignmentsOverview() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [assignments.length, accounts.length]);
 
-const getSearchFilteredData = (data: Assignments[]): Assignments[] => {
-    if (!searchQuery.trim()) return data;
-
-    const query = searchQuery.toLowerCase();
-    return data.filter(assignment => {
-        return (
-            assignment.resourceName?.toLowerCase().includes(query) ||
-            assignment.targetName?.toLowerCase().includes(query) ||
-            assignment.assignmentType?.toLowerCase().includes(query) ||
-            assignment.resourceType?.toLowerCase().includes(query) ||
-            assignment.platform?.toLowerCase().includes(query) ||
-            getFilterInfo(assignment.filterId, assignment.filterType).displayName.toLowerCase().includes(query)
-        );
-    });
-};
-
-// Add this new computed value right after your useEffect hooks
-const displayedAssignments = getSearchFilteredData(filteredAssignments);
-
-// "By policy" rows are built from the same filtered + searched assignments, so every existing filter keeps
-// working: a resource shows up when at least one of its assignments passes, and unfolding it shows only those.
-const policyRows = viewMode === 'byPolicy' ? groupByPolicy(displayedAssignments) : [];
 const isGroupRow = (row: Record<string, unknown>): row is PolicyRow => row.__group === true;
 const isChildRow = (row: Record<string, unknown>): boolean => row.__child === true;
 
@@ -547,6 +525,44 @@ const isChildRow = (row: Record<string, unknown>): boolean => row.__child === tr
             platform: filter?.platform || null
         };
     };
+
+    // The table search (#603): every value of the row, plus the assignment filter's name, which the row only holds
+    // as an id. Declared after getFilterInfo, which it calls while the page renders.
+    const searchAssignments = useCallback(
+        (rows: Assignments[], term: string): Assignments[] =>
+            filterRowsBySearchTerm(rows as unknown as Record<string, unknown>[], term, undefined,
+                row => [getFilterInfo(row.filterId as string | null, String(row.filterType)).displayName]) as unknown as Assignments[],
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [filters]
+    );
+    // What the table shows: the filters and the table search together. The count, the exports and the Migration
+    // Builder use this, so they never hold more (or less) than what is on screen.
+    const displayedAssignments = useMemo(
+        () => searchAssignments(filteredAssignments, tableSearchTerm),
+        [searchAssignments, filteredAssignments, tableSearchTerm]
+    );
+    // "By policy" rows are built from the same filtered + searched assignments: a resource shows up when at least one
+    // of its assignments passes, and unfolding it shows only those.
+    const searchPolicyRows = useCallback(
+        (rows: Record<string, unknown>[], term: string): Record<string, unknown>[] =>
+            groupByPolicy(searchAssignments((rows as unknown as PolicyRow[]).flatMap(r => r.assignments), term)) as unknown as Record<string, unknown>[],
+        [searchAssignments]
+    );
+    const searchFlatRows = useCallback(
+        (rows: Record<string, unknown>[], term: string): Record<string, unknown>[] =>
+            searchAssignments(rows as unknown as Assignments[], term) as unknown as Record<string, unknown>[],
+        [searchAssignments]
+    );
+    const policyRows = useMemo(
+        () => viewMode === 'byPolicy' ? groupByPolicy(displayedAssignments) : [],
+        [viewMode, displayedAssignments]
+    );
+    // The table gets the filtered rows unsearched and searches them itself (searchFilter), so its own
+    // "filtered from N total" line stays right.
+    const allPolicyRows = useMemo(
+        () => viewMode === 'byPolicy' ? groupByPolicy(filteredAssignments) : [],
+        [viewMode, filteredAssignments]
+    );
 
     // Filter function
     useEffect(() => {
@@ -1221,25 +1237,6 @@ const isChildRow = (row: Record<string, unknown>): boolean => row.__child === tr
                         {/* Collapsible Content */}
                         {isFiltersExpanded && (
                             <CardContent className="space-y-4">
-                                {/* Search */}
-                                <div className="relative">
-                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400"/>
-                                    <input
-                                        type="text"
-                                        value={searchQuery}
-                                        onChange={e => setSearchQuery(e.target.value)}
-                                        placeholder="Search by name, type, target, platform…"
-                                        className="w-full pl-9 pr-9 py-2 text-sm rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-primary/50"
-                                    />
-                                    {searchQuery && (
-                                        <button
-                                            onClick={() => setSearchQuery('')}
-                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                                        >
-                                            <X className="h-4 w-4"/>
-                                        </button>
-                                    )}
-                                </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                                     {/* Resource Type Filter */}
                                     <div className="space-y-2">
@@ -1375,11 +1372,18 @@ const isChildRow = (row: Record<string, unknown>): boolean => row.__child === tr
 
                     {/* View mode: flat rows, or one row per resource that unfolds into its assignments */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs text-gray-500 dark:text-gray-400">
-                            {viewMode === 'byPolicy'
-                                ? `${policyRows.length} resources · ${displayedAssignments.length} assignments`
-                                : `${displayedAssignments.length} assignments`}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-3">
+                            <span className="text-xs text-gray-500 dark:text-gray-400" data-testid="assignments-shown-count">
+                                {viewMode === 'byPolicy'
+                                    ? `${policyRows.length} resources · ${displayedAssignments.length} assignments`
+                                    : `${displayedAssignments.length} assignments`}
+                                {displayedAssignments.length !== assignments.length && ` of ${assignments.length}`}
+                                {' · '}
+                                {tableSearchTerm.trim()
+                                    ? 'the filters and the table search together'
+                                    : 'after the filters'}
+                            </span>
+                        </div>
                         <div className="inline-flex rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden" role="group" aria-label="View mode">
                             <Button
                                 variant={viewMode === 'flat' ? 'secondary' : 'ghost'}
@@ -1414,7 +1418,7 @@ const isChildRow = (row: Record<string, unknown>): boolean => row.__child === tr
                             </div>
                         ) : (
                             <DataTable
-                                data={viewMode === 'byPolicy' ? policyRows : displayedAssignments}
+                                data={viewMode === 'byPolicy' ? allPolicyRows : filteredAssignments}
                                 columns={columns}
                                 className="min-w-full"
                                 showPagination={true}
@@ -1423,6 +1427,9 @@ const isChildRow = (row: Record<string, unknown>): boolean => row.__child === tr
                                 onPageChange={setCurrentPage}
                                 onItemsPerPageChange={setItemsPerPage}
                                 onSearchChange={setTableSearchTerm}
+                                searchValue={searchFromQuery}
+                                searchPlaceholder="Search by name, type, target, platform, filter…"
+                                searchFilter={viewMode === 'byPolicy' ? searchPolicyRows : searchFlatRows}
                                 onRowClick={viewMode === 'byPolicy'
                                     ? (row) => { if (isGroupRow(row)) togglePolicy(row.__key); }
                                     : undefined}
@@ -1444,19 +1451,16 @@ const isChildRow = (row: Record<string, unknown>): boolean => row.__child === tr
                             <CardContent className="pt-6">
                                 <div className="text-center py-12">
                                     <div className="text-gray-400 mb-4">
-                                        {searchQuery ? <Search className="h-12 w-12 mx-auto"/> :
-                                            <Filter className="h-12 w-12 mx-auto"/>}
+                                        <Filter className="h-12 w-12 mx-auto"/>
                                     </div>
                                     <h3 className="text-lg font-medium text-gray-900 mb-2">
-                                        {searchQuery ? 'No assignments match your search' : 'No assignments match your filters'}
+                                        No assignments match your filters
                                     </h3>
                                     <p className="text-gray-600 mb-4">
-                                        {searchQuery
-                                            ? 'Try adjusting your search terms or clearing filters.'
-                                            : 'Try adjusting your filter criteria or clear all filters to see more results.'}
+                                        Try adjusting your filter criteria or clear all filters to see more results.
                                     </p>
                                     <Button onClick={clearFilters} variant="outline">
-                                        {searchQuery ? 'Clear Search & Filters' : 'Clear All Filters'}
+                                        Clear All Filters
                                     </Button>
                                 </div>
                             </CardContent>

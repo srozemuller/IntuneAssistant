@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 ;
 import { Button } from '@/components/ui/button';
@@ -144,7 +144,10 @@ export default function ConditionalAccessPage() {
     const [stateFilter, setStateFilter] = useState<string[]>([]);
     const [platformFilter, setPlatformFilter] = useState<string[]>([]);
     const [controlFilter, setControlFilter] = useState<string[]>([]);
+    // Filled by the table's search box, the page's only search for policies (#603). The page applies it to all
+    // policies before its own pagination, so the table gets the rows already searched.
     const [searchQuery, setSearchQuery] = useState<string>('');
+    const keepSearchedRows = useCallback((rows: Record<string, unknown>[]) => rows, []);
     const [userGroupFilter, setUserGroupFilter] = useState<string>(''); // Filter by user/group name
     const [exclusionFilter, setExclusionFilter] = useState<boolean>(false); // Show only policies with exclusions
     const [showIncluded, setShowIncluded] = useState<boolean>(true); // Show policies with inclusions
@@ -850,29 +853,6 @@ export default function ConditionalAccessPage() {
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="space-y-4">
-                            {/* Main Search */}
-                            <div>
-                                <label className="text-xs font-medium text-gray-600 dark:text-gray-400 mb-1 block">Search Policies</label>
-                                <div className="relative">
-                                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                                    <input
-                                        type="text"
-                                        placeholder="Search by policy name, state, platform, or grant controls..."
-                                        value={searchQuery}
-                                        onChange={(e) => setSearchQuery(e.target.value)}
-                                        className="w-full pl-10 pr-10 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                    />
-                                    {searchQuery && (
-                                        <button
-                                            onClick={clearSearch}
-                                            className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                                        >
-                                            <X className="h-4 w-4" />
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-
                             {/* User/Group Search */}
                             <div>
                                 <label className="text-xs font-medium text-gray-600 dark:text-gray-400 mb-1 block">Search by User or Group Name</label>
@@ -1116,6 +1096,10 @@ export default function ConditionalAccessPage() {
                                     <DataTable
                                         data={paginatedPolicies}
                                         columns={columns}
+                                        onSearchChange={setSearchQuery}
+                                        searchValue={searchQuery}
+                                        searchPlaceholder="Search by policy name, state, platform or grant controls…"
+                                        searchFilter={keepSearchedRows}
                                     />
                                     {totalPages > 1 && (
                                         <div className="mt-4">

@@ -1,7 +1,7 @@
 'use client';
 import { DeprecatedGroupNotice } from '@/components/DeprecatedGroupNotice';
 import { DeprecatedGroupsBanner } from '@/components/DeprecatedGroupsBanner';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useMsal } from '@azure/msal-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -11,7 +11,6 @@ import {
     RefreshCw,
     Filter,
     Database,
-    Search,
     X,
     Download,
     Shield,
@@ -22,6 +21,7 @@ import {
 import {ASSIGNMENTS_ENDPOINT, ASSIGNMENTS_FILTERS_ENDPOINT, ROLE_SCOPETAGS_ENDPOINT, ITEMS_PER_PAGE} from '@/lib/constants';
 import { MultiSelect, Option } from '@/components/ui/multi-select';
 import { ExportButton, ExportData, ExportColumn } from '@/components/ExportButton';
+import { filterRowsBySearchTerm } from '@/lib/tableSearch';
 import { GroupDetailsDialog } from '@/components/GroupDetailsDialog';
 import {useApiRequest} from "@/hooks/useApiRequest";
 import {CancelledCard} from "@/components/CancelledCard";
@@ -104,7 +104,8 @@ export default function AssignmentsOverview() {
     const [assignmentTypeFilter, setAssignmentTypeFilter] = useState<string[]>([]);
     const [statusFilter, setStatusFilter] = useState<string[]>([]);
     const [platformFilter, setPlatformFilter] = useState<string[]>([]);
-    const [searchQuery, setSearchQuery] = useState<string>('');
+    // Mirrors DataTable's own search box, the page's only search (#603), so the export gets what the table shows.
+    const [tableSearchTerm, setTableSearchTerm] = useState<string>('');
     const [resourceTypeFilter, setResourceTypeFilter] = useState<string[]>([]);
     const [filterTypeFilter, setFilterTypeFilter] = useState<string[]>([]);
     const [installTypeFilter, setInstallTypeFilter] = useState<string[]>([]);
@@ -129,7 +130,7 @@ export default function AssignmentsOverview() {
 
     useEffect(() => {
         setCurrentPage(1);
-    }, [assignmentTypeFilter, statusFilter, platformFilter, installTypeFilter, resourceTypeFilter, filterTypeFilter, roleScopeTagFilter, filterNameFilter, searchQuery]);
+    }, [assignmentTypeFilter, statusFilter, platformFilter, installTypeFilter, resourceTypeFilter, filterTypeFilter, roleScopeTagFilter, filterNameFilter]);
 
     const getUniqueResourceTypes = (): Option[] => {
         const types = new Set<string>();
@@ -225,7 +226,7 @@ export default function AssignmentsOverview() {
         ];
 
         return {
-            data: filteredAssignments,
+            data: displayedAssignments,
             columns: exportColumns,
             filename: 'apps-assignments-overview',
             title: 'Apps Assignments Overview',
@@ -406,6 +407,20 @@ export default function AssignmentsOverview() {
         };
     };
 
+    // The table search (#603): every value of the row, plus the assignment filter's name, which the row only holds
+    // as an id.
+    const searchAssignments = useCallback(
+        (rows: Record<string, unknown>[], term: string): Record<string, unknown>[] =>
+            filterRowsBySearchTerm(rows, term, undefined,
+                row => [getFilterInfo(row.filterId as string | null, String(row.filterType)).displayName]),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [filters]
+    );
+    const displayedAssignments = useMemo(
+        () => searchAssignments(filteredAssignments as unknown as Record<string, unknown>[], tableSearchTerm) as unknown as Assignments[],
+        [searchAssignments, filteredAssignments, tableSearchTerm]
+    );
+
     const handleResourceClick = (resourceId: string, assignmentType: string) => {
         if ((assignmentType === 'Entra ID Group' || assignmentType === 'Entra ID Group Exclude' || assignmentType === 'GroupAssignment') && resourceId) {
             setSelectedGroupId(resourceId);
@@ -484,22 +499,8 @@ export default function AssignmentsOverview() {
             });
         }
 
-        if (searchQuery.trim()) {
-            const query = searchQuery.toLowerCase();
-            filtered = filtered.filter((assignment: Assignments) => {
-                return (
-                    assignment.resourceName?.toLowerCase().includes(query) ||
-                    assignment.targetName?.toLowerCase().includes(query) ||
-                    assignment.assignmentType?.toLowerCase().includes(query) ||
-                    assignment.resourceType?.toLowerCase().includes(query) ||
-                    assignment.platform?.toLowerCase().includes(query) ||
-                    getFilterInfo(assignment.filterId, assignment.filterType).displayName.toLowerCase().includes(query)
-                );
-            });
-        }
-
         setFilteredAssignments(filtered);
-    }, [assignments, assignmentTypeFilter, resourceTypeFilter, statusFilter, platformFilter, filterTypeFilter, installTypeFilter, roleScopeTagFilter, filterNameFilter, searchQuery]);
+    }, [assignments, assignmentTypeFilter, resourceTypeFilter, statusFilter, platformFilter, filterTypeFilter, installTypeFilter, roleScopeTagFilter, filterNameFilter]);
 
 
     // Get unique values for filters
@@ -579,7 +580,6 @@ export default function AssignmentsOverview() {
         setInstallTypeFilter([]);
         setRoleScopeTagFilter([]);
         setFilterNameFilter([]);
-        setSearchQuery('');
     };
 
 
@@ -1083,25 +1083,6 @@ export default function AssignmentsOverview() {
                         {/* Collapsible Content */}
                         {isFiltersExpanded && (
                             <CardContent className="space-y-4">
-                                {/* Search */}
-                                <div className="relative">
-                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400"/>
-                                    <input
-                                        type="text"
-                                        value={searchQuery}
-                                        onChange={e => setSearchQuery(e.target.value)}
-                                        placeholder="Search by name, type, target, platform…"
-                                        className="w-full pl-9 pr-9 py-2 text-sm rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-primary/50"
-                                    />
-                                    {searchQuery && (
-                                        <button
-                                            onClick={() => setSearchQuery('')}
-                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                                        >
-                                            <X className="h-4 w-4"/>
-                                        </button>
-                                    )}
-                                </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                                     <div className="space-y-2">
                                         <label className="text-sm font-medium text-gray-700 dark:text-gray-200">Resource Type</label>
@@ -1285,6 +1266,9 @@ export default function AssignmentsOverview() {
                                         itemsPerPage={itemsPerPage}
                                         onPageChange={setCurrentPage}
                                         onItemsPerPageChange={setItemsPerPage}
+                                        onSearchChange={setTableSearchTerm}
+                                        searchPlaceholder="Search by name, type, target, platform, filter…"
+                                        searchFilter={searchAssignments}
                                     />
 
                                     {/* Load More Button */}
@@ -1328,18 +1312,16 @@ export default function AssignmentsOverview() {
                             <CardContent className="pt-6">
                                 <div className="text-center py-12">
                                     <div className="text-gray-400 dark:text-gray-500 mb-4">
-                                        {searchQuery ? <Search className="h-12 w-12 mx-auto" /> : <Filter className="h-12 w-12 mx-auto" />}
+                                        <Filter className="h-12 w-12 mx-auto" />
                                     </div>
                                     <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-2">
-                                        {searchQuery ? 'No assignments match your search' : 'No assignments match your filters'}
+                                        No assignments match your filters
                                     </h3>
                                     <p className="text-gray-600 dark:text-gray-300 mb-4">
-                                        {searchQuery
-                                            ? 'Try adjusting your search terms or clearing filters.'
-                                            : 'Try adjusting your filter criteria or clear all filters to see more results.'}
+                                        Try adjusting your filter criteria or clear all filters to see more results.
                                     </p>
                                     <Button onClick={clearFilters} variant="outline">
-                                        {searchQuery ? 'Clear Search & Filters' : 'Clear All Filters'}
+                                        Clear All Filters
                                     </Button>
                                 </div>
                             </CardContent>

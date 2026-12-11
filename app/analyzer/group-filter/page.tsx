@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { DataTable } from '@/components/DataTable';
-import { RefreshCw, Search, X, Filter, CheckCircle, AlertTriangle, XCircle, ChevronDown, ChevronUp } from 'lucide-react';
+import { RefreshCw, X, Filter, CheckCircle, AlertTriangle, XCircle, ChevronDown, ChevronUp } from 'lucide-react';
 import { useApiRequest } from '@/hooks/useApiRequest';
 import { GROUP_FILTER_ANALYZER_ENDPOINT, ITEMS_PER_PAGE } from '@/lib/constants';
 import { MultiSelect, Option } from '@/components/ui/multi-select';
@@ -52,9 +52,9 @@ export default function GroupFilterAnalyzerPage() {
     const [isFiltersExpanded, setIsFiltersExpanded] = useState(true);
 
     // Filters
-    const [searchQuery, setSearchQuery] = useState('');
     const [convertibilityFilter, setConvertibilityFilter] = useState<string[]>([]);
     const [matchFilter, setMatchFilter] = useState<string[]>([]);
+    // Mirrors the table's search box, the page's only search (#603).
     const [tableSearchTerm, setTableSearchTerm] = useState('');
 
     // Detail dialog
@@ -66,7 +66,7 @@ export default function GroupFilterAnalyzerPage() {
 
     useEffect(() => {
         setCurrentPage(1);
-    }, [searchQuery, convertibilityFilter, matchFilter]);
+    }, [convertibilityFilter, matchFilter]);
 
     const fetchData = async () => {
         setLoading(true);
@@ -98,11 +98,6 @@ export default function GroupFilterAnalyzerPage() {
 
     const filtered = useMemo(() => {
         return groups.filter(g => {
-            if (searchQuery) {
-                const q = searchQuery.toLowerCase();
-                if (!g.groupDisplayName.toLowerCase().includes(q) &&
-                    !g.membershipRule.toLowerCase().includes(q)) return false;
-            }
             if (convertibilityFilter.length > 0 && !convertibilityFilter.includes(g.filterConvertibility)) return false;
             if (matchFilter.length > 0) {
                 const hasMatch = g.matchingExistingFilters?.length > 0;
@@ -111,8 +106,8 @@ export default function GroupFilterAnalyzerPage() {
             }
             return true;
         });
-    }, [groups, searchQuery, convertibilityFilter, matchFilter]);
-    // The rows the export holds (#1487): after the page's search and filters and the table's own search box.
+    }, [groups, convertibilityFilter, matchFilter]);
+    // The rows the export holds: after the filters and the table's search box.
     const exportRows = useMemo(() => filterRowsBySearchTerm(filtered as unknown as Record<string, unknown>[], tableSearchTerm), [filtered, tableSearchTerm]);
 
     const totalPages = Math.ceil(filtered.length / itemsPerPage);
@@ -255,21 +250,6 @@ export default function GroupFilterAnalyzerPage() {
                 {isFiltersExpanded && (
                     <CardContent className="pt-0">
                         <div className="flex flex-wrap gap-3">
-                            <div className="relative flex-1 min-w-[200px]">
-                                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                                <input
-                                    type="text"
-                                    placeholder="Search group name or rule…"
-                                    value={searchQuery}
-                                    onChange={e => setSearchQuery(e.target.value)}
-                                    className="w-full pl-9 pr-9 py-2 text-sm border rounded-md bg-background focus:outline-none focus:ring-1 focus:ring-ring"
-                                />
-                                {searchQuery && (
-                                    <button onClick={() => setSearchQuery('')} className="absolute right-2.5 top-2.5">
-                                        <X className="h-4 w-4 text-muted-foreground hover:text-foreground" />
-                                    </button>
-                                )}
-                            </div>
                             <MultiSelect
                                 options={convertibilityOptions}
                                 selected={convertibilityFilter}
@@ -284,9 +264,8 @@ export default function GroupFilterAnalyzerPage() {
                                 placeholder="Filter match"
                                 className="min-w-[180px]"
                             />
-                            {(searchQuery || convertibilityFilter.length > 0 || matchFilter.length > 0) && (
+                            {(convertibilityFilter.length > 0 || matchFilter.length > 0) && (
                                 <Button variant="ghost" size="sm" onClick={() => {
-                                    setSearchQuery('');
                                     setConvertibilityFilter([]);
                                     setMatchFilter([]);
                                 }}>
@@ -295,7 +274,7 @@ export default function GroupFilterAnalyzerPage() {
                             )}
                         </div>
                         <p className="text-xs text-muted-foreground mt-2">
-                            Showing {filtered.length} of {groups.length} dynamic groups
+                            Showing {exportRows.length} of {groups.length} dynamic groups{tableSearchTerm.trim() ? ' (the filters and the table search together)' : ''}
                         </p>
                     </CardContent>
                 )}
@@ -325,6 +304,7 @@ export default function GroupFilterAnalyzerPage() {
                     onPageChange={setCurrentPage}
                     onItemsPerPageChange={(n) => { setItemsPerPage(n); setCurrentPage(1); }}
                     onSearchChange={setTableSearchTerm}
+                    searchPlaceholder="Search group name, rule or any column…"
                 />
             )}
 
