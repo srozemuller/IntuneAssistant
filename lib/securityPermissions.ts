@@ -1,8 +1,8 @@
 // lib/securityPermissions.ts
 //
 // The permission list of the Privacy & security page. Signed in, the list is what the permission check of your tenant
-// (GET v1/consent/intuneassistant-verify, `requiredPermissions`) says IntuneAssistant needs, so it always matches what the
-// consent asks. Signed out, there is no tenant to ask about, and the page shows the permissions every tenant is asked for.
+// (GET v1/consent/intuneassistant-verify, `requiredPermissions`) says IntuneAssistant needs, limited to the core
+// permissions (DEC-1127). Signed out, there is no tenant to ask about, and the page shows the permissions every tenant is asked for.
 // Pure, so `node --test` covers it.
 
 export interface PermissionRow {
@@ -50,9 +50,15 @@ export const BASE_PERMISSIONS: readonly string[] = [
     'ConfigurationMonitoring.ReadWrite.All',
 ];
 
-/** The rows to show: the list of your tenant when there is one, otherwise the base list. Each name once, in the given order. */
+/**
+ * The rows to show: the core permissions of your tenant's list when there is one, otherwise the base list. The community
+ * edition shows only the core permissions (DEC-1127), so a permission only a module or an MSP asks for is left out.
+ * Each name once, in the given order.
+ */
 export function permissionRows(required: readonly string[] | null | undefined): PermissionRow[] {
-    const names = required && required.length > 0 ? required : BASE_PERMISSIONS;
+    const core = new Set(BASE_PERMISSIONS.map(n => n.toLowerCase()));
+    const own = (required ?? []).filter(n => core.has(n.trim().toLowerCase()));
+    const names = own.length > 0 ? own : BASE_PERMISSIONS;
     const seen = new Set<string>();
     const rows: PermissionRow[] = [];
     for (const raw of names) {

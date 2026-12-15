@@ -36,3 +36,18 @@ test('a consent link that is not an Entra link is never offered', () => {
 test('no answer gives nothing', () => {
     assert.equal(consentOverview(null), null);
 });
+
+test('a permission only a module or an MSP asks for is not shown and does not count', () => {
+    const row = consentOverview(access('Missing', [
+        scope('Group.Read.All', 'Granted'),
+        scope('DeviceManagementManagedDevices.ReadWrite.All', 'Missing', ['module:example']),
+        scope('DelegatedAdminRelationship.Read.All', 'Missing', ['msp']),
+    ], URL))!;
+    assert.deepEqual([row.status, row.granted, row.total, row.consentUrl], ['up', 1, 1, null]);
+    assert.deepEqual(row.permissions.map(p => p.scope), ['Group.Read.All']);
+});
+
+test('a core permission that a module also asks for stays in the list', () => {
+    const row = consentOverview(access('Missing', [scope('Group.Read.All', 'Missing', ['core', 'module:example'])], URL))!;
+    assert.deepEqual([row.status, row.missing, row.consentUrl], ['missing', 1, URL]);
+});

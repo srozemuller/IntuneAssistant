@@ -3,15 +3,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BASE_PERMISSIONS, permissionRows } from './securityPermissions.ts';
 
-test('signed in, the list is exactly what the permission check of the tenant says', () => {
+test('signed in, the list is the core permissions the permission check of the tenant names', () => {
     const rows = permissionRows(['Group.Read.All', 'DeviceManagementManagedDevices.Read.All']);
     assert.deepEqual(rows.map(r => r.name), ['Group.Read.All', 'DeviceManagementManagedDevices.Read.All']);
     assert.equal(rows[1].why, 'Read managed devices');
 });
 
-test('a permission without a description still shows, with the general text', () => {
-    const [row] = permissionRows(['Some.New.Permission']);
-    assert.deepEqual(row, { name: 'Some.New.Permission', why: 'Used by a feature of IntuneAssistant' });
+test('a permission only a module or an MSP asks for is left out', () => {
+    const rows = permissionRows(['Group.Read.All', 'DeviceManagementManagedDevices.ReadWrite.All', 'DelegatedAdminRelationship.Read.All']);
+    assert.deepEqual(rows.map(r => r.name), ['Group.Read.All']);
+});
+
+test('an answer without any core permission shows the base list', () => {
+    assert.deepEqual(permissionRows(['Some.New.Permission']).map(r => r.name), [...BASE_PERMISSIONS]);
 });
 
 test('a name that comes twice shows once', () => {
