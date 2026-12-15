@@ -9,11 +9,13 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useApiRequest } from '@/hooks/useApiRequest';
 import { CUSTOMER_ENDPOINT } from '@/lib/constants';
+import { apiScope } from '@/lib/msalConfig';
+import { registrationNextStep } from '@/lib/registrationNextStep';
 import { OnboardingSignInGate } from '@/components/onboarding/sign-in-gate';
 import { OnboardingSteps } from '@/components/onboarding/onboarding-steps';
 
 export default function RegisterPage() {
-    const { accounts } = useMsal();
+    const { instance, accounts } = useMsal();
     const router = useRouter();
     const { request } = useApiRequest();
 
@@ -22,6 +24,34 @@ export default function RegisterPage() {
     const [error, setError] = useState<string | null>(null);
     const [touched, setTouched] = useState(false);
     const initialized = useRef(false);
+    // Issue 605: "Start here" and the docs link straight here, past the check of /auth/verify. An organization that already exists is
+    // sent there instead of running the onboarding again. A plain fetch, as /auth/verify does, so the 404 of a new organization does
+    // not reach the global error banner.
+    const [checkingExisting, setCheckingExisting] = useState(true);
+    const checkStarted = useRef(false);
+
+    useEffect(() => {
+        const account = accounts[0];
+        if (!account || checkStarted.current) return;
+        checkStarted.current = true;
+        const check = async () => {
+            try {
+                const token = await instance.acquireTokenSilent({ scopes: [apiScope], account });
+                const response = await fetch(`${CUSTOMER_ENDPOINT}/overview`, {
+                    headers: { Authorization: `Bearer ${token.accessToken}`, 'Content-Type': 'application/json' },
+                });
+                const body: { data?: { id?: string | null } | null } | null = response.ok ? await response.json().catch(() => null) : null;
+                if (registrationNextStep(response.status, body?.data) === 'verify') {
+                    router.replace('/auth/verify');
+                    return;
+                }
+            } catch {
+                // The check could not run: show the form, as before.
+            }
+            setCheckingExisting(false);
+        };
+        void check();
+    }, [accounts, instance, router]);
 
     useEffect(() => {
         if (initialized.current) return;
@@ -51,6 +81,14 @@ export default function RegisterPage() {
             setSaving(false);
         }
     };
+
+    if (accounts.length > 0 && checkingExisting) {
+        return (
+            <div className="flex items-center justify-center min-h-screen bg-gray-50 dark:bg-gray-900 p-4" data-testid="register-checking">
+                <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
+            </div>
+        );
+    }
 
     return (
         <OnboardingSignInGate>
