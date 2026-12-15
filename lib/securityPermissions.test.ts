@@ -9,7 +9,7 @@ test('signed in, the list is the core permissions the permission check of the te
     assert.equal(rows[1].why, 'Read managed devices');
 });
 
-test('a permission only a module or an MSP asks for is left out', () => {
+test('a permission only another source asks for is left out', () => {
     const rows = permissionRows(['Group.Read.All', 'DeviceManagementManagedDevices.ReadWrite.All', 'DelegatedAdminRelationship.Read.All']);
     assert.deepEqual(rows.map(r => r.name), ['Group.Read.All']);
 });

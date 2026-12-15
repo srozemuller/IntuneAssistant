@@ -52,7 +52,7 @@ export const BASE_PERMISSIONS: readonly string[] = [
 
 /**
  * The rows to show: the core permissions of your tenant's list when there is one, otherwise the base list. The community
- * edition shows only the core permissions (DEC-1127), so a permission only a module or an MSP asks for is left out.
+ * edition shows only the core permissions (DEC-1127), so a permission only another source asks for is left out.
  * Each name once, in the given order.
  */
 export function permissionRows(required: readonly string[] | null | undefined): PermissionRow[] {

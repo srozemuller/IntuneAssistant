@@ -70,7 +70,7 @@ export function consentOverview(access: SessionAccess | null): ConsentOverview |
     if (!consent) return null;
 
     // The community edition shows and counts only the core permissions, the read set every tenant approves (DEC-1127).
-    // A permission another source asks for (an MSP or a module) is left out of the list and of the status.
+    // A permission another source asks for is left out of the list and of the status.
     const permissions = consent.scopes
         .filter(s => s.sources.includes(CORE_SOURCE))
         .map(s => ({ scope: s.scope, neededFor: [...new Set(s.sources.map(sourceLabel))], status: s.status }))
