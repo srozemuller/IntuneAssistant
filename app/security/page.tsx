@@ -1,17 +1,7 @@
 import { PageHeader } from '@/components/PageHeader';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { PermissionsTable } from '@/components/security/PermissionsTable';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-
-const permissions = [
-    { name: 'DeviceManagementConfiguration.Read.All', why: 'Read Intune configuration profiles and baselines' },
-    { name: 'DeviceManagementApps.Read.All', why: 'Read managed applications' },
-    { name: 'DeviceManagementServiceConfig.Read.All', why: 'Read device management service configuration' },
-    { name: 'DeviceManagementScripts.Read.All', why: 'Read management scripts' },
-    { name: 'Group.Read.All', why: 'Read groups and their members' },
-    { name: 'User.ReadBasic.All', why: 'Read basic user profiles' },
-    { name: 'Policy.Read.ConditionalAccess', why: 'Read Conditional Access policies' },
-    { name: 'Directory.AccessAsUser.All', why: 'Directory lookups, such as roles and groups, on behalf of the signed-in user' },
-];
 
 const data = [
     { what: 'Your account name, tenant ID and tenant domain', kept: 'Yes', why: 'To recognize you and show which tenant you connected' },
@@ -38,25 +28,7 @@ export default function SecurityPage() {
 
             <section className="space-y-3">
                 <h2 className="text-xl font-semibold tracking-tight">Permissions</h2>
-                <p className="text-muted-foreground">These Microsoft Graph permissions are approved when you connect your tenant.</p>
-                <div className="rounded-lg border overflow-x-auto">
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead>Permission</TableHead>
-                                <TableHead>Used for</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {permissions.map(permission => (
-                                <TableRow key={permission.name}>
-                                    <TableCell><code className="text-xs">{permission.name}</code></TableCell>
-                                    <TableCell className="text-muted-foreground">{permission.why}</TableCell>
-                                </TableRow>
-                            ))}
-                        </TableBody>
-                    </Table>
-                </div>
+                <PermissionsTable />
             </section>
 
             <section className="space-y-3">
