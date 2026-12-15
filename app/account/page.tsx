@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { User, Building, ShieldCheck, Info, LogOut, Copy } from 'lucide-react';
 import { VersionInfo } from '@/components/VersionInfo';
+import { ConsentStatusCard } from '@/components/account/ConsentStatusCard';
 import { useCustomer } from '@/contexts/CustomerContext';
 import Link from 'next/link';
 
@@ -85,6 +86,8 @@ export default function AccountPage() {
                     </div>
                 </CardContent>
             </Card>
+
+            {hasConnectedTenant && <ConsentStatusCard />}
 
             <Card>
                 <CardHeader>

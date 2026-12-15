@@ -19,6 +19,7 @@ export const CUSTOMER_ENDPOINT = `${API_BASE_URL}/customer`;
 export const CONSENT_URL_ENDPOINT = `${API_BASE_URL}/consent/build-url`;
 export const CONSENT_CALLBACK = `${API_BASE_URL}/consent/callback`;
 export const IA_VERIFY_ENDPOINT = `${API_BASE_URL}/consent/intuneassistant-verify`;
+export const SESSION_ACCESS_ENDPOINT = `${API_BASE_URL}/session/access`;
 
 // Assignments
 export const ASSIGNMENTS_ENDPOINT = `${API_BASE_URL}/assignments`;
