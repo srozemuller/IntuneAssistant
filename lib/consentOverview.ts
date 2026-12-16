@@ -59,6 +59,8 @@ export function isTrustedConsentUrl(url: string | null | undefined): url is stri
     }
 }
 
+const CORE_SOURCE = 'core';
+
 const ORDER: Record<AccessScopeStatus, number> = { Missing: 0, Unknown: 1, Granted: 2 };
 
 /** The consent of your own tenant; null without an answer. */
@@ -67,7 +69,10 @@ export function consentOverview(access: SessionAccess | null): ConsentOverview |
     const consent = access.target.isCallerTenant ? access.consent : access.homeConsent;
     if (!consent) return null;
 
+    // The community edition shows and counts only the core permissions, the read set every tenant approves (DEC-1127).
+    // A permission another source asks for is left out of the list and of the status.
     const permissions = consent.scopes
+        .filter(s => s.sources.includes(CORE_SOURCE))
         .map(s => ({ scope: s.scope, neededFor: [...new Set(s.sources.map(sourceLabel))], status: s.status }))
         .sort((a, b) => ORDER[a.status] - ORDER[b.status] || a.scope.localeCompare(b.scope));
     const granted = permissions.filter(p => p.status === 'Granted').length;
@@ -75,8 +80,8 @@ export function consentOverview(access: SessionAccess | null): ConsentOverview |
 
     // "Up and running" only on a positive answer: a check that did not complete is never shown as all good.
     let status: ConsentRowStatus = 'unknown';
-    if (consent.status === 'Missing' || missing > 0) status = 'missing';
-    else if (consent.status === 'AllGranted' && permissions.every(p => p.status === 'Granted')) status = 'up';
+    if (missing > 0) status = 'missing';
+    else if (consent.status !== 'Unknown' && permissions.length > 0 && permissions.every(p => p.status === 'Granted')) status = 'up';
 
     const url = consent.consentUrl ?? null;
     return {
