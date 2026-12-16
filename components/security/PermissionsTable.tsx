@@ -22,7 +22,7 @@ export function PermissionsTable() {
             return;
         }
         let cancelled = false;
-        quietGet<{ requiredPermissions?: string[] }>(instance, account, IA_VERIFY_ENDPOINT).then(answer => {
+        void quietGet<{ requiredPermissions?: string[] }>(instance, account, IA_VERIFY_ENDPOINT).then(answer => {
             if (!cancelled) setRequired(answer?.requiredPermissions ?? null);
         });
         return () => { cancelled = true; };
