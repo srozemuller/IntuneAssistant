@@ -1,3 +1,5 @@
+import { isAppAssignmentSettingsField } from './appAssignmentSettings.ts';
+
 // Recursively collects searchable string values, descending into nested objects
 // and arrays (e.g. a setting's childSettingInfo -> children -> children...) instead
 // of stringifying them as "[object Object]".
@@ -47,6 +49,8 @@ export function filterRowsBySearchTerm<T extends Record<string, unknown>>(
         const values: string[] = [];
         for (const [key, value] of Object.entries(row)) {
             if (excluded?.has(key)) continue;
+            // The settings of an app assignment are shown in their own columns and are not searched.
+            if (isAppAssignmentSettingsField(key, value)) continue;
             collectSearchableValues(value, values);
         }
         if (extraValues) collectSearchableValues(extraValues(row), values);

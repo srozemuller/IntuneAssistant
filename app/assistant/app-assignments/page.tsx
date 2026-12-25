@@ -29,6 +29,15 @@ import {FilterDetailsDialog} from "@/components/FilterDialog";
 import {AssignmentsTableSkeleton} from "@/components/AssignmentsTableSkeleton";
 import {AssignmentFilter} from "@/types/assignmentFilter";
 import {AssignmentWarningIcon} from "@/components/AssignmentWarningIcon";
+import { AppAssignmentSettingsPanel, appAssignmentSettingColumns } from '@/components/AppAssignmentSettingsPanel';
+import {
+    APP_ASSIGNMENT_SETTINGS_FILTER_OPTIONS,
+    appAssignmentRowKey,
+    appAssignmentSettingExportColumns,
+    appAssignmentSettingsFilterValue,
+    holdsAppSettings,
+} from '@/lib/appAssignmentSettings';
+import type { AppAssignmentDefaultSettings, AppAssignmentSettings } from '@/types/appAssignmentSettings';
 
 interface ApiResponse {
     status: string;
@@ -63,6 +72,8 @@ interface Assignments extends Record<string, unknown> {
     isExcluded: boolean;
     scopeTagIds?: string[];
     warnings?: string[];
+    settings?: AppAssignmentSettings | null;
+    defaultSettings?: AppAssignmentDefaultSettings | null;
     group?: {
         id: string;
         displayName: string;
@@ -111,6 +122,10 @@ export default function AssignmentsOverview() {
     const [installTypeFilter, setInstallTypeFilter] = useState<string[]>([]);
     const [roleScopeTagFilter, setRoleScopeTagFilter] = useState<string[]>([]);
     const [filterNameFilter, setFilterNameFilter] = useState<string[]>([]);
+    const [settingsFilter, setSettingsFilter] = useState<string[]>([]);
+    const [openRowKey, setOpenRowKey] = useState<string | null>(null);
+    // An API version that does not return the settings yet would make every assignment read as "Default".
+    const showsAppSettings = holdsAppSettings(assignments);
 
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(ITEMS_PER_PAGE);
@@ -130,7 +145,7 @@ export default function AssignmentsOverview() {
 
     useEffect(() => {
         setCurrentPage(1);
-    }, [assignmentTypeFilter, statusFilter, platformFilter, installTypeFilter, resourceTypeFilter, filterTypeFilter, roleScopeTagFilter, filterNameFilter]);
+    }, [assignmentTypeFilter, statusFilter, platformFilter, installTypeFilter, resourceTypeFilter, filterTypeFilter, roleScopeTagFilter, filterNameFilter, settingsFilter]);
 
     const getUniqueResourceTypes = (): Option[] => {
         const types = new Set<string>();
@@ -198,6 +213,7 @@ export default function AssignmentsOverview() {
                 width: 15,
                 getValue: (row) =>String(row.enrollmentType  || '')
             },
+            ...(showsAppSettings ? appAssignmentSettingExportColumns() : []),
             {
                 key: 'filterId',
                 label: 'Filter',
@@ -499,8 +515,12 @@ export default function AssignmentsOverview() {
             });
         }
 
+        if (settingsFilter.length > 0) {
+            filtered = filtered.filter((assignment: Assignments) => settingsFilter.includes(appAssignmentSettingsFilterValue(assignment)));
+        }
+
         setFilteredAssignments(filtered);
-    }, [assignments, assignmentTypeFilter, resourceTypeFilter, statusFilter, platformFilter, filterTypeFilter, installTypeFilter, roleScopeTagFilter, filterNameFilter]);
+    }, [assignments, assignmentTypeFilter, resourceTypeFilter, statusFilter, platformFilter, filterTypeFilter, installTypeFilter, roleScopeTagFilter, filterNameFilter, settingsFilter]);
 
 
     // Get unique values for filters
@@ -580,6 +600,7 @@ export default function AssignmentsOverview() {
         setInstallTypeFilter([]);
         setRoleScopeTagFilter([]);
         setFilterNameFilter([]);
+        setSettingsFilter([]);
     };
 
 
@@ -749,6 +770,7 @@ export default function AssignmentsOverview() {
                 </span>
             )
         },
+        ...(showsAppSettings ? appAssignmentSettingColumns() : []),
         {
             key: 'isAssigned' as string,
             label: 'Status',
@@ -937,7 +959,7 @@ export default function AssignmentsOverview() {
                     statsCount={4}
                     showFilters={true}
                     tableRows={10}
-                    tableColumns={7}
+                    tableColumns={11}
                 />
             )}
 
@@ -975,10 +997,10 @@ export default function AssignmentsOverview() {
                                 <div className="flex items-center gap-2">
                                     {!isFiltersExpanded && (
                                         <Badge variant="secondary" className="text-xs">
-                                            {resourceTypeFilter.length + assignmentTypeFilter.length + statusFilter.length + platformFilter.length + filterTypeFilter.length + installTypeFilter.length + roleScopeTagFilter.length + filterNameFilter.length} active
+                                            {resourceTypeFilter.length + assignmentTypeFilter.length + statusFilter.length + platformFilter.length + filterTypeFilter.length + installTypeFilter.length + roleScopeTagFilter.length + filterNameFilter.length + settingsFilter.length} active
                                         </Badge>
                                     )}
-                                    {(resourceTypeFilter.length > 0 || assignmentTypeFilter.length > 0 || statusFilter.length > 0 || platformFilter.length > 0 || filterTypeFilter.length > 0 || installTypeFilter.length > 0 || roleScopeTagFilter.length > 0 || filterNameFilter.length > 0) && (
+                                    {(resourceTypeFilter.length > 0 || assignmentTypeFilter.length > 0 || statusFilter.length > 0 || platformFilter.length > 0 || filterTypeFilter.length > 0 || installTypeFilter.length > 0 || roleScopeTagFilter.length > 0 || filterNameFilter.length > 0 || settingsFilter.length > 0) && (
                                         <Button variant="ghost" size="sm" onClick={clearFilters}>
                                             Clear All
                                         </Button>
@@ -986,7 +1008,7 @@ export default function AssignmentsOverview() {
                                 </div>
                             </CardTitle>
                             {/* Show active filters summary when collapsed */}
-                            {!isFiltersExpanded && (resourceTypeFilter.length > 0 || assignmentTypeFilter.length > 0 || statusFilter.length > 0 || platformFilter.length > 0 || filterTypeFilter.length > 0 || installTypeFilter.length > 0 || roleScopeTagFilter.length > 0 || filterNameFilter.length > 0) && (
+                            {!isFiltersExpanded && (resourceTypeFilter.length > 0 || assignmentTypeFilter.length > 0 || statusFilter.length > 0 || platformFilter.length > 0 || filterTypeFilter.length > 0 || installTypeFilter.length > 0 || roleScopeTagFilter.length > 0 || filterNameFilter.length > 0 || settingsFilter.length > 0) && (
                                 <div className="flex flex-wrap gap-1 pt-2">
                                     {resourceTypeFilter.map(filter => (
                                         <Badge key={filter} variant="outline" className="text-xs">
@@ -1076,6 +1098,17 @@ export default function AssignmentsOverview() {
                                             </button>
                                         </Badge>
                                     ))}
+                                    {settingsFilter.map(filter => (
+                                        <Badge key={filter} variant="outline" className="text-xs">
+                                            Settings: {APP_ASSIGNMENT_SETTINGS_FILTER_OPTIONS.find(o => o.value === filter)?.label || filter}
+                                            <button
+                                                onClick={() => setSettingsFilter(prev => prev.filter(f => f !== filter))}
+                                                className="ml-1 hover:text-red-600"
+                                            >
+                                                <X className="h-3 w-3" />
+                                            </button>
+                                        </Badge>
+                                    ))}
                                 </div>
                             )}
                         </CardHeader>
@@ -1156,6 +1189,17 @@ export default function AssignmentsOverview() {
                                             placeholder="Select filters..."
                                         />
                                     </div>
+                                    {showsAppSettings && (
+                                        <div className="space-y-2">
+                                            <label className="text-sm font-medium text-gray-700 dark:text-gray-200">Assignment settings</label>
+                                            <MultiSelect
+                                                options={APP_ASSIGNMENT_SETTINGS_FILTER_OPTIONS}
+                                                selected={settingsFilter}
+                                                onChange={setSettingsFilter}
+                                                placeholder="Select assignment settings..."
+                                            />
+                                        </div>
+                                    )}
                                 </div>
 
                                 {(resourceTypeFilter.length > 0 || assignmentTypeFilter.length > 0 || statusFilter.length > 0 || platformFilter.length > 0 || filterTypeFilter.length > 0 || installTypeFilter.length > 0) && (
@@ -1247,6 +1291,7 @@ export default function AssignmentsOverview() {
                             </CardTitle>
                             <CardDescription className="text-gray-600 dark:text-gray-300">
                                 Detailed view of all assignments with their targets and configurations
+                                {showsAppSettings && <span className="block">Select a row to see all its assignment settings.</span>}
                             </CardDescription>
                         </CardHeader>
                         <CardContent className="p-0">
@@ -1269,6 +1314,8 @@ export default function AssignmentsOverview() {
                                         onSearchChange={setTableSearchTerm}
                                         searchPlaceholder="Search by name, type, target, platform, filter…"
                                         searchFilter={searchAssignments}
+                                        onRowClick={showsAppSettings ? row => setOpenRowKey(previous => previous === appAssignmentRowKey(row) ? null : appAssignmentRowKey(row)) : undefined}
+                                        expandedRowRender={row => showsAppSettings && appAssignmentRowKey(row) === openRowKey ? <AppAssignmentSettingsPanel row={row} /> : null}
                                     />
 
                                     {/* Load More Button */}

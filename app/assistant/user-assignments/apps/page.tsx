@@ -28,6 +28,9 @@ import {CancelledCard} from "@/components/CancelledCard";
 import {FilterDetailsDialog} from "@/components/FilterDialog";
 import {AssignmentFilter} from "@/types/assignmentFilter";
 import {AssignmentWarningIcon} from "@/components/AssignmentWarningIcon";
+import { AppAssignmentSettingsPanel, appAssignmentSettingColumns } from '@/components/AppAssignmentSettingsPanel';
+import { appAssignmentRowKey, appAssignmentSettingExportColumns, holdsAppSettings } from '@/lib/appAssignmentSettings';
+import type { AppAssignmentDefaultSettings, AppAssignmentSettings } from '@/types/appAssignmentSettings';
 
 interface ApiResponse {
     status: string;
@@ -61,6 +64,8 @@ interface Assignments extends Record<string, unknown> {
     isExcluded: boolean;
     scopeTagIds?: string[];
     warnings?: string[];
+    settings?: AppAssignmentSettings | null;
+    defaultSettings?: AppAssignmentDefaultSettings | null;
     group?: {
         id: string;
         displayName: string;
@@ -137,6 +142,9 @@ export default function AssignmentsOverview() {
 
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(ITEMS_PER_PAGE);
+    const [openRowKey, setOpenRowKey] = useState<string | null>(null);
+    // "Load All Assignments" can fill this table with rows that are no apps; they get no app settings columns.
+    const showsAppSettings = holdsAppSettings(assignments);
 
 
     useEffect(() => {
@@ -330,6 +338,7 @@ export default function AssignmentsOverview() {
                 width: 15,
                 getValue: (row) => row.isAssigned ? 'Assigned' : 'Not Assigned'
             },
+            ...(showsAppSettings ? appAssignmentSettingExportColumns() : []),
             {
                 key: 'filterId',
                 label: 'Filter',
@@ -828,6 +837,7 @@ export default function AssignmentsOverview() {
                 </span>
             )
         },
+        ...(showsAppSettings ? appAssignmentSettingColumns() : []),
         {
             key: 'isAssigned' as string,
             label: 'Status',
@@ -1524,6 +1534,8 @@ export default function AssignmentsOverview() {
                                     itemsPerPage={itemsPerPage}
                                     onPageChange={setCurrentPage}
                                     onItemsPerPageChange={setItemsPerPage}
+                                    onRowClick={showsAppSettings ? row => setOpenRowKey(previous => previous === appAssignmentRowKey(row) ? null : appAssignmentRowKey(row)) : undefined}
+                                    expandedRowRender={row => showsAppSettings && appAssignmentRowKey(row) === openRowKey ? <AppAssignmentSettingsPanel row={row} /> : null}
                                 />
                             )}
                         </CardContent>
