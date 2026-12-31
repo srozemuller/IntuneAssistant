@@ -103,6 +103,7 @@ const menuSections: MenuSection[] = [
                 submenu: [
                     { title: 'Policy list', href: '/configuration/policies' },
                     { title: 'Settings overview', href: '/configuration/settings' },
+                    { title: 'App Control', href: '/configuration/app-control' },
                     { title: 'Conditional Access', href: '/conditional-access/policies' },
                     { title: 'Compare policies', href: '/compare/policies' },
                     { title: 'Compare external', href: '/compare/configuration' },

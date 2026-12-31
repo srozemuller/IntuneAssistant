@@ -42,6 +42,7 @@ export const DEVICES_DUPLICATE_GROUP_ENDPOINT = (groupId: string) => `${DEVICES_
 // Policies
 export const POLICIES_ENDPOINT = `${API_BASE_URL}/policies`;
 export const CONFIGURATION_POLICIES_ENDPOINT = `${POLICIES_ENDPOINT}/configuration`;
+export const APP_CONTROL_OVERVIEW_ENDPOINT = `${CONFIGURATION_POLICIES_ENDPOINT}/app-control/overview`;
 export const CA_POLICIES_ENDPOINT = `${POLICIES_ENDPOINT}/ca`;
 export const POLICY_SETTINGS_ANALYSIS_ENDPOINT = `${POLICIES_ENDPOINT}/settings/analysis`;
 
