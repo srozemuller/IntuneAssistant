@@ -77,9 +77,9 @@ export function effectText(rule: AppControlRule): string {
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/** Built-in controls and a policy that could not be read have no rules to count. */
+/** Only XML that was read has rules to count: the API gives a type for that alone, also when the mode is not known. */
 export function hasRuleList(policy: AppControlPolicy): boolean {
-    return policy.kind === 'customXml' && !policy.warning;
+    return policy.kind === 'customXml' && !!policy.policyType;
 }
 
 export const signersAndFileRules = (counts: AppControlRuleCounts) => `${count(counts.signers, 'signer')} · ${count(counts.fileRules, 'file rule')}`;

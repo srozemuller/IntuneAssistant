@@ -227,7 +227,7 @@ export default function AppControlPage() {
                         <Counter id="audit" title="Audit" value={result.counters.audit} subline="Logs only, blocks nothing" />
                         <Counter id="enforced" title="Enforced" value={result.counters.enforced} subline="Blocks what is not allowed" />
                         <Counter id="unknown" title="Unknown" value={result.counters.unknown}
-                            subline={result.counters.unknown > 0 ? 'Could not be read, see the notice' : 'Could not be read'} />
+                            subline={result.counters.unknown > 0 ? 'Not read or not recognised, see the notice' : 'Not read or not recognised'} />
                     </div>
 
                     <Card data-testid="app-control-filters">

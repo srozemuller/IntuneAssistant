@@ -23,6 +23,7 @@ const signer: AppControlRule = {
     matches: [{ kind: 'certificateRoot', value: 'AA11' }, { kind: 'certificatePublisher', value: 'Contoso Ltd' }],
 };
 const attribute: AppControlRule = { id: 'ID_ATTRIB_1', type: 'fileAttribute', name: 'Contoso reader', matches: [] };
+const UNKNOWN_TYPE = 'This policy has no type or a type that is not known here, such as an AppId tagging policy, so it cannot be said whether it blocks anything.';
 
 const policy = (id: string, over: Partial<AppControlPolicy>): AppControlPolicy => ({
     id: `00000000-0000-0000-0000-0000000014${id}`,
@@ -46,14 +47,18 @@ const policies = [
         enforcementMode: 'unknown', policyType: null, isAssigned: false, lastModifiedDateTime: null,
         warning: { code: 'XmlUnreadable', message: 'The policy XML could not be read, so its content is not shown.' },
     }),
-    policy('05', { policyType: 'other' }),
+    policy('05', {
+        enforcementMode: 'unknown', policyType: 'other',
+        ruleCounts: { total: 1, signers: 0, fileRules: 1, allow: 1, deny: 0 },
+        warning: { code: 'ModeNotRecognised', message: UNKNOWN_TYPE },
+    }),
 ];
 
 const names = (list: AppControlPolicy[]) => list.map(p => p.name);
 
 test('the enforcement mode filter keeps only the chosen modes', () => {
     assert.deepEqual(names(filterPolicies(policies, { modes: ['audit'], types: [], kinds: [] })), ['Contoso 01']);
-    assert.deepEqual(names(filterPolicies(policies, { modes: ['audit', 'unknown'], types: [], kinds: [] })), ['Contoso 01', 'Contoso 04']);
+    assert.deepEqual(names(filterPolicies(policies, { modes: ['audit', 'unknown'], types: [], kinds: [] })), ['Contoso 01', 'Contoso 04', 'Contoso 05']);
     assert.equal(filterPolicies(policies, { modes: [], types: [], kinds: [] }).length, 5);
 });
 
@@ -103,6 +108,14 @@ test('the rules note appears only when rules are left out', () => {
     assert.equal(rulesNote(counts, 2000), 'The first 2,000 of 5,310 rules are listed. The counts above are of the whole policy.');
 });
 
-test('the notice names each policy that could not be read', () => {
-    assert.deepEqual(noticeLines(policies), ['Contoso 04: The policy XML could not be read, so its content is not shown.']);
+test('a policy that was read but whose type is not known keeps its rule counts', () => {
+    assert.equal(overviewRow(policies[4]).mode, 'Unknown');
+    assert.equal(overviewRow(policies[4]).rules, '0 signers · 1 file rule · 1 allow · 0 deny');
+});
+
+test('the notice names each policy with a warning', () => {
+    assert.deepEqual(noticeLines(policies), [
+        'Contoso 04: The policy XML could not be read, so its content is not shown.',
+        `Contoso 05: ${UNKNOWN_TYPE}`,
+    ]);
 });
