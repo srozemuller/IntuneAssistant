@@ -5,7 +5,7 @@
 import React from 'react';
 import { Badge } from '@/components/ui/badge';
 import { DataTable } from '@/components/DataTable';
-import { MATCH_KIND_LABEL, NONE, ruleRow, rulesNote } from '@/lib/appControl';
+import { hasRuleList, MATCH_KIND_LABEL, NONE, ruleRow, rulesNote } from '@/lib/appControl';
 import type { AppControlPolicy, AppControlRule, AppControlRuleMatch } from '@/types/appControl';
 
 const AUDIT_OPTION = 'enabled:audit mode';
@@ -60,10 +60,11 @@ function Fact({ label, value }: Readonly<{ label: string; value?: string | null 
 }
 
 export function AppControlPolicyDetails({ policy }: Readonly<{ policy: AppControlPolicy }>) {
-    if (policy.warning) {
+    const warning = policy.warning ? `${policy.warning.message} Open the policy in Intune to check it.` : null;
+    if (warning && !hasRuleList(policy)) {
         return (
             <div data-testid="app-control-details" className="p-4 text-sm text-amber-700 dark:text-amber-400">
-                {policy.warning.message} Open the policy in Intune to check it.
+                {warning}
             </div>
         );
     }
@@ -85,6 +86,7 @@ export function AppControlPolicyDetails({ policy }: Readonly<{ policy: AppContro
     const note = rulesNote(policy.ruleCounts, policy.rules.length);
     return (
         <div data-testid="app-control-details" className="p-4 space-y-4">
+            {warning && <p className="text-sm text-amber-700 dark:text-amber-400">{warning}</p>}
             {policy.enforcementMode === 'followsBase' && (
                 <p className="text-sm">A supplemental policy has no mode of its own: it audits or enforces with the base policy named in BasePolicyID.</p>
             )}
